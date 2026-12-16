@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Trilha Rust · aprenda Rust em português</title>
+  <meta name="description" content="Curso gamificado de Rust em português, do básico ao expert, com quizzes, XP, conquistas e funcionamento offline.">
+  <meta name="theme-color" content="#e8590c">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topo">
+    <a class="marca" href="#/"><img src="icons/icon-192.png" alt="" width="32" height="32"><span>Trilha <b>Rust</b></span></a>
+    <div id="topo-status" class="topo-status"></div>
+  </header>
+
+  <main id="app" class="conteudo" tabindex="-1"><div class="carregando">Carregando…</div></main>
+
+  <nav class="nav-inferior" aria-label="Navegação principal">
+    <a href="#/" data-rota="inicio"><span>🏠</span>Início</a>
+    <a href="#/revisao" data-rota="revisao"><span>📓</span>Revisão</a>
+    <a href="#/relampago" data-rota="relampago"><span>⚡</span>Relâmpago</a>
+    <a href="#/conquistas" data-rota="conquistas"><span>🏅</span>Conquistas</a>
+    <a href="#/ajustes" data-rota="ajustes"><span>⚙️</span>Ajustes</a>
+  </nav>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <noscript>Este app precisa de JavaScript ativado.</noscript>
+  <script src="js/curso.js"></script>
+  <script src="js/markdown.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
