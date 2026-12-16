@@ -12,7 +12,7 @@
 // IMPORTANTE: ao publicar uma atualização, aumente o número da VERSAO
 // para que os aparelhos dos alunos baixem os arquivos novos.
 // =====================================================================
-const VERSAO = "trilha-rust-v1";
+const VERSAO = "trilha-rust-v4";
 
 const ESQUELETO = [
   "./",

@@ -24,6 +24,18 @@ self.CURSO = [
       { id: "b06", titulo: "Tipos compostos: tuplas e arrays", arquivo: "basico/b06-compostos.md", livro: "ch03-02-data-types.html#compound-types" },
       { id: "b07", titulo: "Funções, expressões e comentários", arquivo: "basico/b07-funcoes.md", livro: "ch03-03-how-functions-work.html" },
       { id: "b08", titulo: "Controle de fluxo: if, loop, while e for", arquivo: "basico/b08-controle.md", livro: "ch03-05-control-flow.html" }
+    ],
+    projetos: [
+      { id: "pb01", titulo: "Cartão de visitas no terminal", arquivo: "basico/projetos/pb01.md", usa: "b01, b02" },
+      { id: "pb02", titulo: "Conversor de temperaturas", arquivo: "basico/projetos/pb02.md", usa: "b04, b05, b07" },
+      { id: "pb03", titulo: "Divisor de conta com gorjeta", arquivo: "basico/projetos/pb03.md", usa: "b03, b05, b07" },
+      { id: "pb04", titulo: "Tabuada interativa", arquivo: "basico/projetos/pb04.md", usa: "b03, b08" },
+      { id: "pb05", titulo: "Par ou ímpar contra o computador", arquivo: "basico/projetos/pb05.md", usa: "b03, b05, b08" },
+      { id: "pb06", titulo: "Boletim com média, maior e menor nota", arquivo: "basico/projetos/pb06.md", usa: "b06, b07, b08" },
+      { id: "pb07", titulo: "FizzBuzz turbinado com match", arquivo: "basico/projetos/pb07.md", usa: "b06, b08" },
+      { id: "pb08", titulo: "Fibonacci e números primos", arquivo: "basico/projetos/pb08.md", usa: "b05, b07, b08" },
+      { id: "pb09", titulo: "Caixa eletrônico com menu", arquivo: "basico/projetos/pb09.md", usa: "b03, b04, b08" },
+      { id: "pb10", titulo: "Jogo da forca com arrays", arquivo: "basico/projetos/pb10.md", usa: "b03 a b08" }
     ]
   },
   {
@@ -47,6 +59,18 @@ self.CURSO = [
       { id: "m11", titulo: "Strings e UTF-8", arquivo: "medio/m11-strings.md", livro: "ch08-02-strings.html" },
       { id: "m12", titulo: "HashMap", arquivo: "medio/m12-hashmap.md", livro: "ch08-03-hash-maps.html" },
       { id: "m13", titulo: "Tratamento de erros: panic!, Result e ?", arquivo: "medio/m13-erros.md", livro: "ch09-00-error-handling.html" }
+    ],
+    projetos: [
+      { id: "pm01", titulo: "Analisador de texto", arquivo: "medio/projetos/pm01.md", usa: "m04, m11, m12" },
+      { id: "pm02", titulo: "Agenda de contatos", arquivo: "medio/projetos/pm02.md", usa: "m05, m06, m10" },
+      { id: "pm03", titulo: "Inventário de RPG", arquivo: "medio/projetos/pm03.md", usa: "m07, m08, m10" },
+      { id: "pm04", titulo: "Banco com erros tipados", arquivo: "medio/projetos/pm04.md", usa: "m06, m07, m13" },
+      { id: "pm05", titulo: "Biblioteca: empréstimo de livros", arquivo: "medio/projetos/pm05.md", usa: "m05, m07, m12" },
+      { id: "pm06", titulo: "Cifras de César e Vigenère", arquivo: "medio/projetos/pm06.md", usa: "m04, m09, m11" },
+      { id: "pm07", titulo: "Boletim escolar organizado em módulos", arquivo: "medio/projetos/pm07.md", usa: "m05, m09, m10" },
+      { id: "pm08", titulo: "Lista de compras por categoria", arquivo: "medio/projetos/pm08.md", usa: "m11, m12" },
+      { id: "pm09", titulo: "Máquina de vendas com troco", arquivo: "medio/projetos/pm09.md", usa: "m07, m08, m13" },
+      { id: "pm10", titulo: "Calculadora RPN com pilha", arquivo: "medio/projetos/pm10.md", usa: "m08, m10, m13" }
     ]
   },
   {
@@ -67,6 +91,18 @@ self.CURSO = [
       { id: "a08", titulo: "Cargo avançado e crates.io", arquivo: "avancado/a08-cargo.md", livro: "ch14-00-more-about-cargo.html" },
       { id: "a09", titulo: "Box, Deref e Drop", arquivo: "avancado/a09-box.md", livro: "ch15-01-box.html" },
       { id: "a10", titulo: "Rc, RefCell e ciclos de referência", arquivo: "avancado/a10-rc-refcell.md", livro: "ch15-04-rc.html" }
+    ],
+    projetos: [
+      { id: "pa01", titulo: "Pilha e fila genéricas com testes", arquivo: "avancado/projetos/pa01.md", usa: "a01, a04" },
+      { id: "pa02", titulo: "Formas geométricas com traits", arquivo: "avancado/projetos/pa02.md", usa: "a02, a07" },
+      { id: "pa03", titulo: "Estatísticas com iteradores e testes", arquivo: "avancado/projetos/pa03.md", usa: "a04, a07" },
+      { id: "pa04", titulo: "Analisador de logs sem cópias", arquivo: "avancado/projetos/pa04.md", usa: "a03, a07" },
+      { id: "pa05", titulo: "Mini planilha CSV com closures", arquivo: "avancado/projetos/pa05.md", usa: "a05, a06, a07" },
+      { id: "pa06", titulo: "Sistema de eventos com callbacks", arquivo: "avancado/projetos/pa06.md", usa: "a06, a09" },
+      { id: "pa07", titulo: "Árvore binária de busca com Box", arquivo: "avancado/projetos/pa07.md", usa: "a01, a09" },
+      { id: "pa08", titulo: "Rede social com Rc, RefCell e Weak", arquivo: "avancado/projetos/pa08.md", usa: "a10" },
+      { id: "pa09", titulo: "Iteradores personalizados de sequências", arquivo: "avancado/projetos/pa09.md", usa: "a01, a07" },
+      { id: "pa10", titulo: "Conversor de unidades documentado", arquivo: "avancado/projetos/pa10.md", usa: "a02, a04, a08" }
     ]
   },
   {
@@ -87,6 +123,36 @@ self.CURSO = [
       { id: "e08", titulo: "Traits e tipos avançados", arquivo: "expert/e08-traits-tipos.md", livro: "ch20-02-advanced-traits.html" },
       { id: "e09", titulo: "Funções avançadas e macros", arquivo: "expert/e09-macros.md", livro: "ch20-05-macros.html" },
       { id: "e10", titulo: "Projeto final: servidor web multithread", arquivo: "expert/e10-servidor.md", livro: "ch21-00-final-project-a-web-server.html" }
+    ],
+    projetos: [
+      { id: "pe01", titulo: "Downloads simulados com threads e canais", arquivo: "expert/projetos/pe01.md", usa: "e01, e02" },
+      { id: "pe02", titulo: "Contador de palavras paralelo", arquivo: "expert/projetos/pe02.md", usa: "e01, e03" },
+      { id: "pe03", titulo: "Banco concorrente sem impasses", arquivo: "expert/projetos/pe03.md", usa: "e03" },
+      { id: "pe04", titulo: "Buffer circular com unsafe seguro", arquivo: "expert/projetos/pe04.md", usa: "e07" },
+      { id: "pe05", titulo: "Chat assíncrono com Tokio", arquivo: "expert/projetos/pe05.md", usa: "e04" },
+      { id: "pe06", titulo: "Pedidos com typestate e plugins", arquivo: "expert/projetos/pe06.md", usa: "e05" },
+      { id: "pe07", titulo: "Interpretador de comandos com padrões", arquivo: "expert/projetos/pe07.md", usa: "e06" },
+      { id: "pe08", titulo: "Vetores e unidades com operadores", arquivo: "expert/projetos/pe08.md", usa: "e08" },
+      { id: "pe09", titulo: "Mini DSL de testes com macros", arquivo: "expert/projetos/pe09.md", usa: "e09" },
+      { id: "pe10", titulo: "Servidor HTTP com rotas e pool", arquivo: "expert/projetos/pe10.md", usa: "e10" }
     ]
   }
 ];
+
+// Os 4 projetos finais: aplicações completas que juntam o curso inteiro.
+// Ficam fora de CURSO porque não têm lições; são liberados junto com o fim do Expert.
+self.FINAIS = {
+  id: "finais",
+  nome: "Projetos finais",
+  emoji: "🏁",
+  cor: "#e8590c",
+  descricao: "Quatro aplicações de verdade, com várias crates, testes automatizados e o passo a passo completo: uma API com OAuth 2.0, um e-commerce, um pipeline de ETL e um aplicativo em WebAssembly.",
+  capitulos: "O curso inteiro",
+  licoes: [],
+  projetos: [
+    { id: "pf01", titulo: "API com autenticação OAuth 2.0", arquivo: "finais/projetos/pf01.md", usa: "axum, JWT, PKCE, Argon2, testes de integração", resumo: "Servidor de autorização e API de tarefas protegida: authorization code + PKCE, client credentials, refresh tokens com rotação e escopos." },
+    { id: "pf02", titulo: "E-commerce completo", arquivo: "finais/projetos/pf02.md", usa: "axum, SQLx, SQLite, transações, front-end", resumo: "Catálogo, carrinho, cupom, frete, checkout com transação e controle de estoque à prova de compras simultâneas, mais a página da loja." },
+    { id: "pf03", titulo: "Pipeline de ETL completo", arquivo: "finais/projetos/pf03.md", usa: "csv, serde, rayon, rusqlite, clap", resumo: "Extrai CSV e JSON Lines, valida e limpa em paralelo, carrega no SQLite de forma idempotente e incremental, com rejeitados e portão de qualidade." },
+    { id: "pf04", titulo: "Aplicativo com WebAssembly", arquivo: "finais/projetos/pf04.md", usa: "wasm-bindgen, wasm-pack, canvas, memória compartilhada", resumo: "O Jogo da Vida calculado em Rust e desenhado no navegador, lendo a memória do WebAssembly sem cópias." }
+  ]
+};

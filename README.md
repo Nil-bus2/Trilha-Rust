@@ -1,6 +1,6 @@
 # Trilha Rust
 
-Curso gamificado de Rust em português do Brasil, em formato PWA (aplicativo web instalável e que funciona offline). São **41 lições** em **4 níveis** (Básico, Médio, Avançado e Expert), seguindo a ordem dos capítulos do livro [The Rust Programming Language, edição experimental da Brown University](https://rust-book.cs.brown.edu/), com **247 perguntas** de quiz.
+Curso gamificado de Rust em português do Brasil, em formato PWA (aplicativo web instalável e que funciona offline). São **41 lições** em **4 níveis** (Básico, Médio, Avançado e Expert), seguindo a ordem dos capítulos do livro [The Rust Programming Language, edição experimental da Brown University](https://rust-book.cs.brown.edu/), com **247 perguntas** de quiz e **44 projetos guiados**: 10 por nível para fixar o conteúdo e 4 **projetos finais** profissionais (API com OAuth 2.0, e-commerce, pipeline de ETL e app em WebAssembly).
 
 Não há etapa de build: são arquivos estáticos (HTML, CSS, JavaScript e Markdown) prontos para o GitHub Pages.
 
@@ -9,7 +9,9 @@ Não há etapa de build: são arquivos estáticos (HTML, CSS, JavaScript e Markd
 - **Lições detalhadas** com analogias, tabelas, diagramas de memória (pilha e heap), código com destaque de sintaxe, botão **Copiar** e botão **▶ Rodar** (abre o exemplo no Rust Playground).
 - **Selos** nos exemplos: ❌ Não compila, 💥 Entra em pânico. Todo exemplo foi conferido com o compilador Rust 1.97 (edição 2024).
 - **Quizzes** no estilo do livro da Brown: "este programa compila?", "o que imprime?", múltipla escolha e completar a lacuna, sempre com explicação.
-- **Gamificação**: XP, 9 ranks (de "Ovo de Ferris" a "Lenda do Borrow Checker"), bônus de combo, sequência de dias (🔥), meta diária, 18 conquistas, estrelas por quiz e confete.
+- **Gamificação**: XP, 9 ranks (de "Ovo de Ferris" a "Lenda do Borrow Checker"), bônus de combo, sequência de dias (🔥), meta diária, 22 conquistas (4 delas de projetos), estrelas por quiz e confete.
+- **Projetos guiados**: 10 por nível, cada um com o resultado esperado, o que você vai praticar, passos explicados, o código completo (compilado e testado) e desafios extras. Cada passo tem o botão "Concluí o passo" (+5 XP) e o projeto inteiro vale +50 XP.
+- **Projetos finais**: liberados com 70% do Expert. São aplicações completas com várias crates (axum, SQLx, rusqlite, rayon, clap, wasm-bindgen), testes automatizados e o código de cada arquivo. O código dos quatro foi compilado e testado com `cargo test` e `cargo clippy` (sem avisos); no projeto de WebAssembly, a lógica foi testada em Rust nativo, e o `.wasm` é gerado com `wasm-pack` na máquina do aluno.
 - **Caderno de erros**: toda pergunta errada vai para uma revisão própria.
 - **Desafio relâmpago**: 10 perguntas sorteadas das lições já lidas.
 - **Níveis desbloqueáveis** (70% do nível anterior) ou **modo livre** em Ajustes.
@@ -30,16 +32,19 @@ trilha-rust/
 ├── js/
 │   ├── curso.js            ← o SUMÁRIO: níveis, lições, arquivos e links do livro
 │   ├── markdown.js         ← transforma as lições .md em HTML e lê os quizzes
+│   ├── conteudo.js         ← GERADO: todas as lições e projetos num pacote (para abrir via file://)
 │   └── app.js              ← o cérebro: telas, quiz, XP, ranks, conquistas, progresso
 ├── icons/                  ← ícones do app (192, 512, maskable e Apple)
 ├── licoes/
-│   ├── basico/   (8 lições)
-│   ├── medio/    (13 lições)
-│   ├── avancado/ (10 lições)
-│   └── expert/   (10 lições)
+│   ├── basico/   (8 lições  + projetos/pb01–pb10)
+│   ├── medio/    (13 lições + projetos/pm01–pm10)
+│   ├── avancado/ (10 lições + projetos/pa01–pa10)
+│   ├── expert/   (10 lições + projetos/pe01–pe10)
+│   └── finais/   (projetos/pf01–pf04)
 └── ferramentas/
-    ├── validar.js          ← confere o formato de todas as lições e quizzes
-    └── compilar.py         ← compila cada exemplo Rust e confere os selos e as respostas
+    ├── empacotar.js        ← gera o js/conteudo.js a partir dos .md
+    ├── validar.js          ← confere o formato das lições, quizzes e projetos (e se o pacote está em dia)
+    └── compilar.py         ← compila cada exemplo Rust (também os projetos, rodando seus testes) e confere selos e respostas
 ```
 
 ### Por que cada escolha
@@ -70,7 +75,7 @@ trilha-rust/
 
 ## Testando no seu computador
 
-O service worker não funciona abrindo o `index.html` com dois cliques (`file://`). Use um servidor local:
+Dá para abrir o `index.html` com dois cliques: nesse modo (`file:///...`) o navegador proíbe o JavaScript de ler os arquivos `.md`, então o app lê as lições do pacote `js/conteudo.js`. Só o modo offline (service worker) e a instalação como app ficam de fora. Para testar tudo como no GitHub Pages, use um servidor local:
 
 ```bash
 python -m http.server 8000
@@ -82,7 +87,7 @@ python -m http.server 8000
 Sempre que mudar arquivos, abra `sw.js` e **aumente a versão**:
 
 ```js
-const VERSAO = "trilha-rust-v2";   // era v1
+const VERSAO = "trilha-rust-v4";   // era v3
 ```
 
 Isso faz os aparelhos dos alunos baixarem os arquivos novos. O app avisa "Nova versão disponível".
@@ -129,9 +134,47 @@ Isso faz os aparelhos dos alunos baixarem os arquivos novos. O app avisa "Nova v
 5. Confira com as ferramentas (precisa de Node e, para compilar, do Rust instalado):
 
    ```bash
+   node ferramentas/empacotar.js .   # atualiza o js/conteudo.js (sempre que mudar um .md)
    node ferramentas/validar.js .
    python ferramentas/compilar.py .
    ```
+
+## Como escrever ou editar um projeto
+
+1. Crie `licoes/<nivel>/projetos/<id>.md` e registre em `js/curso.js`, no array `projetos` do nível (os projetos finais ficam em `self.FINAIS`, no fim do mesmo arquivo):
+
+   ```js
+   { id: "pm11", titulo: "Meu projeto", arquivo: "medio/projetos/pm11.md", usa: "m03–m05" },
+   ```
+
+2. Siga esta estrutura (o `validar.js` exige pelo menos 4 passos e o código completo):
+
+   ````text
+   Introdução: o que vamos construir e por quê.
+
+   **O resultado final:**
+
+   ```text
+   (saída real do programa)
+   ```
+
+   **Você vai praticar:** lista dos conceitos.
+
+   ## Passo 1: Título do passo
+   Explicação, trechos de código e caixas [!DICA], [!PORQUE]...
+
+   ## Passo 2: ...
+
+   ## Código completo
+   ```rust
+   (programa inteiro, que compila; um mod tests com #[cfg(test)] é executado pelo compilar.py)
+   ```
+
+   ## Desafios extras
+   - ...
+   ````
+
+3. Cada título `## Passo N` ganha automaticamente o botão "Concluí o passo N" no app. Use `,nocheck` nos trechos parciais dos passos e `,externo` em projetos com crates (Tokio, rand).
 
 ## Créditos
 

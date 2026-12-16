@@ -23,6 +23,7 @@
     return {
       xp: 0,
       licoes: {},          // { b01: { lida: true, melhor: 0.8, concluida: true, tentativas: 2 } }
+      projetos: {},        // { pb01: { passos: [0, 1], pagos: [0, 1], concluido: false } }
       acertos: {},         // { "b01:3": true }  -> pergunta já acertada (XP já pago)
       erros: [],           // ["b01:2", ...]     -> caderno de erros para revisão
       respondidas: 0, certas: 0,
@@ -53,7 +54,7 @@
   // ===================================================================
   // 2. GAMIFICAÇÃO
   // ===================================================================
-  const XP = { LIDA: 10, ACERTO: 15, COMBO: 5, CONCLUSAO: 25, PERFEITO: 25, REVISAO: 5, RELAMPAGO: 5 };
+  const XP = { PASSO: 5, PROJETO: 50, LIDA: 10, ACERTO: 15, COMBO: 5, CONCLUSAO: 25, PERFEITO: 25, REVISAO: 5, RELAMPAGO: 5 };
 
   const RANKS = [
     { xp: 0, nome: "Ovo de Ferris", ico: "🥚" },
@@ -90,10 +91,14 @@
     { id: "relampago", ico: "⚡", nome: "Relâmpago", desc: "Faça 10/10 no desafio relâmpago." },
     { id: "coruja", ico: "🦉", nome: "Coruja", desc: "Estude depois das 22h." },
     { id: "xp1000", ico: "💎", nome: "Mil XP", desc: "Acumule 1.000 XP." },
+    { id: "proj1", ico: "🔨", nome: "Mão na massa", desc: "Conclua seu primeiro projeto guiado." },
+    { id: "proj10", ico: "🏗️", nome: "Construtor", desc: "Conclua 10 projetos guiados." },
+    { id: "proj40", ico: "🏛️", nome: "Arquiteto Rustacean", desc: "Conclua todos os 40 projetos." },
     { id: "nivel_basico", ico: "🥚", nome: "Básico concluído", desc: "Conclua todas as lições do Básico." },
     { id: "nivel_medio", ico: "🦀", nome: "Médio concluído", desc: "Conclua todas as lições do Médio." },
     { id: "nivel_avancado", ico: "⚙️", nome: "Avançado concluído", desc: "Conclua todas as lições do Avançado." },
-    { id: "nivel_expert", ico: "🏆", nome: "Expert concluído", desc: "Conclua todas as lições do Expert. Você domina Rust!" }
+    { id: "nivel_expert", ico: "🏆", nome: "Expert concluído", desc: "Conclua todas as lições do Expert. Você domina Rust!" },
+    { id: "finais", ico: "🎓", nome: "Rustacean profissional", desc: "Conclua os 4 projetos finais: API, e-commerce, ETL e WebAssembly." }
   ];
 
   function hojeStr(d = new Date()) {
@@ -151,6 +156,11 @@
     if (new Date().getHours() >= 22) desbloquear("coruja");
     if (E.xp >= 1000) desbloquear("xp1000");
     CURSO.forEach(n => { if (progressoNivel(n).pct === 1) desbloquear("nivel_" + n.id); });
+    const projFeitos = Object.values(E.projetos || {}).filter(p => p.concluido).length;
+    if (projFeitos >= 1) desbloquear("proj1");
+    if (projFeitos >= 10) desbloquear("proj10");
+    if (projFeitos >= 40) desbloquear("proj40");
+    if (FINAIS.projetos.every(p => infoProjeto(p.id).concluido)) desbloquear("finais");
   }
 
   // ---------- progresso ----------
@@ -160,6 +170,29 @@
     const total = nivel.licoes.length;
     const feitas = nivel.licoes.filter(l => infoLicao(l.id).concluida).length;
     return { total, feitas, pct: total ? feitas / total : 0 };
+  }
+
+  function infoProjeto(id) {
+    E.projetos = E.projetos || {};
+    return E.projetos[id] || { passos: [], pagos: [], concluido: false };
+  }
+
+  function progressoProjetos(nivel) {
+    const total = nivel.projetos.length;
+    const feitos = nivel.projetos.filter(p => infoProjeto(p.id).concluido).length;
+    return { total, feitos, pct: total ? feitos / total : 0 };
+  }
+
+  // Os níveis do curso + a etapa de projetos finais (índice CURSO.length).
+  const ETAPAS = CURSO.concat([FINAIS]);
+  const TOTAL_PROJETOS = ETAPAS.reduce((s, n) => s + n.projetos.length, 0);
+
+  function acharProjeto(id) {
+    for (let n = 0; n < ETAPAS.length; n++) {
+      const k = ETAPAS[n].projetos.findIndex(p => p.id === id);
+      if (k >= 0) return { nivel: ETAPAS[n], nIdx: n, projeto: ETAPAS[n].projetos[k], pIdx: k };
+    }
+    return null;
   }
 
   function nivelLiberado(i) {
@@ -196,11 +229,43 @@
   // 3. CARREGAMENTO DAS LIÇÕES
   // ===================================================================
   const cache = {};
+  // Pacote com todas as lições (js/conteudo.js), carregado só se o fetch falhar.
+  // Isso acontece ao abrir o index.html com dois cliques (file:///...), pois o
+  // navegador proíbe fetch() de arquivos locais, mas aceita <script src>.
+  let pacote = null;
+  function carregarPacote() {
+    if (window.CONTEUDO_TRILHA) return Promise.resolve(window.CONTEUDO_TRILHA);
+    if (!pacote) {
+      pacote = new Promise((ok, falha) => {
+        const s = document.createElement("script");
+        s.src = "js/conteudo.js";
+        s.onload = () => window.CONTEUDO_TRILHA ? ok(window.CONTEUDO_TRILHA) : falha(new Error("pacote vazio"));
+        s.onerror = () => { pacote = null; falha(new Error("pacote indisponível")); };
+        document.head.appendChild(s);
+      });
+    }
+    return pacote;
+  }
+
+  async function lerArquivoLicao(arquivo) {
+    if (location.protocol !== "file:") {
+      try {
+        const resp = await fetch("licoes/" + arquivo);
+        if (resp.ok) return await resp.text();
+      } catch (e) { /* sem rede: tenta o pacote abaixo */ }
+    }
+    try {
+      const tudo = await carregarPacote();
+      if (tudo[arquivo] !== undefined) return tudo[arquivo];
+    } catch (e) { /* segue para a mensagem de erro */ }
+    throw new Error(location.protocol === "file:"
+      ? "Não consegui ler a lição abrindo o arquivo direto do disco. Confira se a pasta js/ (com conteudo.js) foi extraída junto, ou rode um servidor local (veja o README)"
+      : "Não foi possível carregar a lição. Lições ainda não abertas precisam de internet na primeira vez");
+  }
+
   async function carregarLicao(licao) {
     if (cache[licao.id]) return cache[licao.id];
-    const resp = await fetch("licoes/" + licao.arquivo);
-    if (!resp.ok) throw new Error("Não foi possível carregar a lição " + licao.id);
-    const dados = MD.parseLicao(await resp.text());
+    const dados = MD.parseLicao(await lerArquivoLicao(licao.arquivo));
     cache[licao.id] = dados;
     return dados;
   }
@@ -270,13 +335,14 @@
         <div class="stat"><strong>${concluidas}/${totalLicoes}</strong><span>lições concluídas</span></div>
         <div class="stat"><strong>${taxa}%</strong><span>de acertos</span></div>
         <div class="stat"><strong>${E.sequencia.melhor}</strong><span>maior sequência</span></div>
-        <div class="stat"><strong>${Object.keys(E.conquistas).length}</strong><span>conquistas</span></div>
+        <div class="stat"><strong>${Object.values(E.projetos || {}).filter(p => p.concluido).length}/${TOTAL_PROJETOS}</strong><span>projetos feitos</span></div>
       </div>
 
       <h2 class="secao-titulo">Trilha de aprendizado</h2>
       <div class="niveis">
         ${CURSO.map((n, i) => {
           const p = progressoNivel(n);
+          const pp = progressoProjetos(n);
           const lib = nivelLiberado(i);
           return `
           <a class="nivel-card ${lib ? "" : "bloqueado"}" href="${lib ? "#/nivel/" + n.id : "#/"}" data-bloqueado="${lib ? "" : "1"}" style="--cor:${n.cor}">
@@ -284,10 +350,22 @@
             <div class="nivel-nome">${h(n.nome)}</div>
             <p>${h(n.descricao)}</p>
             ${barra(p.pct, n.cor)}
-            <div class="nivel-rodape">${p.feitas}/${p.total} lições ${lib ? "" : "· conclua 70% do nível anterior"}</div>
+            <div class="nivel-rodape">${p.feitas}/${p.total} lições · ${pp.feitos}/${pp.total} projetos ${lib ? "" : "· conclua 70% do nível anterior"}</div>
           </a>`;
         }).join("")}
       </div>
+      ${(() => {
+        const lib = nivelLiberado(CURSO.length);
+        const pp = progressoProjetos(FINAIS);
+        return `
+      <a class="nivel-card finais-card ${lib ? "" : "bloqueado"}" href="${lib ? "#/nivel/finais" : "#/"}" data-bloqueado="${lib ? "" : "1"}" style="--cor:${FINAIS.cor}">
+        <div class="nivel-topo"><span class="nivel-emoji">${FINAIS.emoji}</span><span class="nivel-cap">${h(FINAIS.capitulos)}</span>${lib ? "" : '<span class="cadeado">🔒</span>'}</div>
+        <div class="nivel-nome">${h(FINAIS.nome)}</div>
+        <p>${h(FINAIS.descricao)}</p>
+        ${barra(pp.pct, FINAIS.cor)}
+        <div class="nivel-rodape">${pp.feitos}/${pp.total} projetos ${lib ? "" : "· conclua 70% do Expert"}</div>
+      </a>`;
+      })()}
 
       <div class="atalhos">
         <a class="atalho" href="#/revisao">📓 Caderno de erros <span class="badge">${E.erros.length}</span></a>
@@ -302,6 +380,7 @@
 
   // ---------- Nível ----------
   function telaNivel(id) {
+    if (id === FINAIS.id) return telaFinais();
     const i = CURSO.findIndex(n => n.id === id);
     if (i < 0) return telaNaoEncontrada();
     const n = CURSO[i];
@@ -336,7 +415,132 @@
             </a>
           </li>`;
         }).join("")}
-      </ol>`;
+      </ol>
+      <h2 class="secao-titulo">🔨 Projetos guiados</h2>
+      <p class="muted">Dez projetos passo a passo para fixar o conteúdo deste nível. Marque cada passo ao terminar: cada passo vale ${XP.PASSO} XP e o projeto completo, mais ${XP.PROJETO} XP.</p>
+      <div class="projetos" style="--cor:${n.cor}">
+        ${n.projetos.map((pr, k) => {
+          const inf = infoProjeto(pr.id);
+          return `
+          <a class="projeto-card ${inf.concluido ? "feito" : ""}" href="#/projeto/${pr.id}">
+            <span class="projeto-num">${inf.concluido ? "✓" : k + 1}</span>
+            <span class="projeto-txt"><strong>${h(pr.titulo)}</strong>
+            <small>Pratica: ${h(pr.usa)}${inf.passos.length && !inf.concluido ? ` · ${inf.passos.length} passo(s) feito(s)` : ""}${inf.concluido ? " · concluído" : ""}</small></span>
+          </a>`;
+        }).join("")}
+      </div>`;
+  }
+
+  // ---------- Projetos finais ----------
+  function telaFinais() {
+    if (!nivelLiberado(CURSO.length)) { location.hash = "#/"; return; }
+    const f = FINAIS;
+    const pp = progressoProjetos(f);
+    $app.innerHTML = `
+      <nav class="migalha"><a href="#/">Início</a> › ${h(f.nome)}</nav>
+      <header class="nivel-header" style="--cor:${f.cor}">
+        <div class="nivel-emoji grande">${f.emoji}</div>
+        <div>
+          <h1>${h(f.nome)}</h1>
+          <p>${h(f.descricao)}</p>
+          ${barra(pp.pct, f.cor)}
+          <small>${pp.feitos} de ${pp.total} projetos concluídos</small>
+        </div>
+      </header>
+      <p class="muted">Cada projeto é uma aplicação completa, em vários arquivos, que você monta do zero com o Cargo. Cada passo vale ${XP.PASSO} XP e cada projeto concluído, mais ${XP.PROJETO} XP. Precisa do Rust instalado no computador.</p>
+      <div class="finais-lista" style="--cor:${f.cor}">
+        ${f.projetos.map((pr, k) => {
+          const inf = infoProjeto(pr.id);
+          return `
+          <a class="final-card ${inf.concluido ? "feito" : ""}" href="#/projeto/${pr.id}">
+            <span class="projeto-num">${inf.concluido ? "✓" : k + 1}</span>
+            <span class="projeto-txt"><strong>${h(pr.titulo)}</strong>
+              <span class="final-resumo">${h(pr.resumo)}</span>
+              <small>${h(pr.usa)}${inf.passos.length && !inf.concluido ? ` · ${inf.passos.length} passo(s) feito(s)` : ""}${inf.concluido ? " · concluído" : ""}</small></span>
+          </a>`;
+        }).join("")}
+      </div>`;
+  }
+
+  // ---------- Projeto guiado ----------
+  async function telaProjeto(id) {
+    const a = acharProjeto(id);
+    if (!a) return telaNaoEncontrada();
+    if (!nivelLiberado(a.nIdx)) { location.hash = "#/"; return; }
+    $app.innerHTML = `<div class="carregando">Carregando projeto…</div>`;
+    let dados;
+    try { dados = await carregarLicao(a.projeto); }
+    catch (e) { $app.innerHTML = `<div class="erro-box">⚠️ ${h(e.message)}.</div>`; return; }
+
+    $app.innerHTML = `
+      <nav class="migalha"><a href="#/">Início</a> › <a href="#/nivel/${a.nivel.id}">${h(a.nivel.nome)}</a> › Projeto ${a.pIdx + 1}</nav>
+      <article class="licao projeto" style="--cor:${a.nivel.cor}">
+        <header class="licao-header">
+          <span class="licao-tag">🔨 Projeto ${a.pIdx + 1} de ${a.nivel.projetos.length} · ${a.nivel.emoji} ${h(a.nivel.nome)}</span>
+          <h1>${h(a.projeto.titulo)}</h1>
+          <div class="muted">${a.nivel === FINAIS ? "Usa: " : "Pratica as lições "}${h(a.projeto.usa)}</div>
+        </header>
+        <div class="projeto-progresso" id="proj-prog"></div>
+        <div class="licao-corpo">${MD.render(dados.conteudo)}</div>
+        <footer class="licao-fim" id="proj-fim"></footer>
+      </article>`;
+    ativarBlocosDeCodigo($app);
+
+    // Cada "## Passo ..." ganha um botão no fim da sua seção.
+    const corpo = $app.querySelector(".licao-corpo");
+    const filhos = Array.from(corpo.children);
+    const botoes = [];
+    let atual = null;
+    const inserir = (antes) => {
+      const b = document.createElement("button");
+      b.className = "btn passo-check"; b.dataset.passo = atual;
+      if (antes) corpo.insertBefore(b, antes); else corpo.appendChild(b);
+      botoes.push(b);
+    };
+    let contador = 0;
+    filhos.forEach(el => {
+      if (el.tagName === "H2" || el.tagName === "H3") {
+        if (atual !== null) inserir(el);
+        atual = /^passo/i.test(el.textContent.trim()) ? contador++ : null;
+      }
+    });
+    if (atual !== null) inserir(null);
+    const total = contador;
+
+    function desenhar() {
+      const inf = infoProjeto(id);
+      botoes.forEach(b => {
+        const feito = inf.passos.includes(+b.dataset.passo);
+        b.classList.toggle("feito", feito);
+        b.textContent = feito ? `✓ Passo ${+b.dataset.passo + 1} concluído (toque para desmarcar)` : `Concluí o passo ${+b.dataset.passo + 1}`;
+      });
+      const pct = total ? inf.passos.length / total : 0;
+      document.getElementById("proj-prog").innerHTML =
+        `<span>${inf.passos.length}/${total} passos</span>${barra(pct)}${inf.concluido ? '<span class="ok-txt">✓ Concluído</span>' : ""}`;
+      const seguinte = a.nivel.projetos[a.pIdx + 1];
+      document.getElementById("proj-fim").innerHTML = inf.concluido
+        ? `<div class="quiz-chamada"><div class="quiz-ico">🏆</div><div><strong>Projeto concluído!</strong><p>Tente os desafios extras para ir além.</p></div></div>
+           ${seguinte ? `<a class="btn btn-primario" href="#/projeto/${seguinte.id}">Próximo projeto: ${h(seguinte.titulo)} ▶</a>` : `<a class="btn btn-primario" href="#/nivel/${a.nivel.id}">Voltar ao nível</a>`}`
+        : `<div class="quiz-chamada"><div class="quiz-ico">🔨</div><div><strong>Marque os ${total} passos para concluir</strong><p>Faltam ${total - inf.passos.length}. Ao concluir você ganha ${XP.PROJETO} XP.</p></div></div>`;
+    }
+
+    botoes.forEach(b => b.addEventListener("click", () => {
+      const inf = E.projetos[id] = infoProjeto(id);
+      const k = +b.dataset.passo;
+      if (inf.passos.includes(k)) {
+        inf.passos = inf.passos.filter(x => x !== k);
+      } else {
+        inf.passos.push(k);
+        if (!inf.pagos.includes(k)) { inf.pagos.push(k); ganharXP(XP.PASSO, `passo ${k + 1}`); }
+        if (!inf.concluido && inf.passos.length === total) {
+          inf.concluido = true;
+          ganharXP(XP.PROJETO, "projeto concluído");
+          toast("🏆 Projeto concluído!", "ok");
+        }
+      }
+      verificarConquistas(); salvar(); desenhar();
+    }));
+    desenhar();
   }
 
   // ---------- Lição ----------
@@ -347,7 +551,7 @@
     $app.innerHTML = `<div class="carregando">Carregando lição…</div>`;
     let dados;
     try { dados = await carregarLicao(a.licao); }
-    catch (e) { $app.innerHTML = `<div class="erro-box">⚠️ ${h(e.message)}. Verifique sua conexão: lições ainda não abertas precisam de internet na primeira vez.</div>`; return; }
+    catch (e) { $app.innerHTML = `<div class="erro-box">⚠️ ${h(e.message)}.</div>`; return; }
 
     const inf = infoLicao(id);
     const nq = dados.perguntas.length;
@@ -723,13 +927,13 @@
 
     document.getElementById("btn-baixar").addEventListener("click", async () => {
       const st = document.getElementById("baixar-status");
-      const todas = CURSO.flatMap(n => n.licoes);
+      const todas = ETAPAS.flatMap(n => n.licoes.concat(n.projetos));
       let ok = 0;
       for (const l of todas) {
         try { await carregarLicao(l); ok++; } catch (e) { }
         st.textContent = ` ${ok}/${todas.length}`;
       }
-      st.textContent = ok === todas.length ? " ✓ Todas as lições estão disponíveis offline." : ` ${ok}/${todas.length} baixadas. Tente de novo com internet.`;
+      st.textContent = ok === todas.length ? " ✓ Todas as lições e projetos estão disponíveis offline." : ` ${ok}/${todas.length} baixadas. Tente de novo com internet.`;
     });
 
     if (eventoInstalar) document.getElementById("instalar-box").hidden = false;
@@ -755,6 +959,7 @@
       try {
         const dados = JSON.parse(await f.text());
         if (typeof dados.xp !== "number" || typeof dados.licoes !== "object") throw new Error();
+        dados.projetos = dados.projetos || {};
         localStorage.setItem(CHAVE, JSON.stringify(dados));
         E = carregar(); aplicarTema(); atualizarTopo();
         toast("Progresso importado!", "ok");
@@ -800,6 +1005,7 @@
         case "nivel": telaNivel(param); break;
         case "licao": await telaLicao(param); break;
         case "quiz": await telaQuiz(param); break;
+        case "projeto": await telaProjeto(param); break;
         case "revisao": await telaRevisao(); break;
         case "relampago": await telaRelampago(); break;
         case "conquistas": telaConquistas(); break;

@@ -19,7 +19,7 @@ def compila(code, td, lib=False, rodar=False):
         saida = p.stdout
     return r, saida
 
-for arq in sorted(glob.glob(os.path.join(raiz, "licoes/*/*.md"))):
+for arq in sorted(glob.glob(os.path.join(raiz, "licoes/*/*.md")) + glob.glob(os.path.join(raiz, "licoes/*/projetos/*.md"))):
     nome = os.path.basename(arq)
     if filtro and not nome.startswith(filtro): continue
     txt = open(arq, encoding="utf8").read()
@@ -54,6 +54,15 @@ for arq in sorted(glob.glob(os.path.join(raiz, "licoes/*/*.md"))):
             continue
         if lib and "erro" not in flags and "lib" not in flags: continue
         n += 1
+        if "#[cfg(test)]" in code and "erro" not in flags:
+            # roda também os testes do bloco
+            with tempfile.TemporaryDirectory() as td:
+                src = os.path.join(td, "t.rs"); open(src, "w").write(code)
+                rt = subprocess.run(["rustc", "--edition", "2024", "--test", "-A", "warnings", "-o", os.path.join(td, "t"), src], capture_output=True, text=True)
+                ok = rt.returncode == 0 and subprocess.run([os.path.join(td, "t"), "-q"], capture_output=True, text=True, timeout=60).returncode == 0
+                if not ok:
+                    falhas += 1
+                    print(f"--- TESTES {nome}:{linha} falharam"); print(rt.stderr[:1500])
         with tempfile.TemporaryDirectory() as td:
             r, _ = compila(code, td, lib=lib)
             esperado = "erro" not in flags

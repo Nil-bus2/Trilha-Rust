@@ -23,4 +23,29 @@ for (const n of self.CURSO) for (const l of n.licoes) {
   const palavras = d.conteudo.split(/\s+/).length;
   console.log(`${l.id}: ${d.perguntas.length} perguntas, ~${palavras} palavras`);
 }
-console.log(`\n${total} lições, ${perguntas} perguntas, ${erros} erros`);
+let projs = 0;
+for (const n of self.CURSO.concat([self.FINAIS])) for (const pr of n.projetos || []) {
+  if (so && !pr.id.startsWith(so)) continue;
+  const arq = path.join(raiz, "licoes", pr.arquivo);
+  if (!fs.existsSync(arq)) { console.log("FALTA", pr.id); continue; }
+  projs++;
+  const txt = fs.readFileSync(arq, "utf8");
+  const passos = (txt.match(/^## Passo/gm) || []).length;
+  try { MD.render(txt); } catch (e) { console.log(pr.id, "render", e.message); erros++; }
+  if (passos < 4) { console.log(pr.id, "poucos passos", passos); erros++; }
+  if (!/^## Código completo/m.test(txt)) { console.log(pr.id, "sem código completo"); erros++; }
+  console.log(`${pr.id}: ${passos} passos, ~${txt.split(/\s+/).length} palavras`);
+}
+// O pacote js/conteudo.js precisa estar igual aos .md (usado ao abrir via file://).
+{
+  const arqPacote = path.join(raiz, "js", "conteudo.js");
+  const todos = self.CURSO.concat([self.FINAIS]).flatMap(n => n.licoes.concat(n.projetos || []));
+  if (!fs.existsSync(arqPacote)) { console.log("FALTA js/conteudo.js: rode node ferramentas/empacotar.js ."); erros++; }
+  else {
+    const caixa = {}; new Function("window", fs.readFileSync(arqPacote, "utf8"))(caixa);
+    const pac = caixa.CONTEUDO_TRILHA || {};
+    const velhos = todos.filter(l => pac[l.arquivo] !== fs.readFileSync(path.join(raiz, "licoes", l.arquivo), "utf8"));
+    if (velhos.length) { console.log(`js/conteudo.js desatualizado (${velhos.map(l => l.id).join(", ")}): rode node ferramentas/empacotar.js .`); erros++; }
+  }
+}
+console.log(`\n${total} lições, ${perguntas} perguntas, ${projs} projetos, ${erros} erros`);

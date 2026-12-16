@@ -316,3 +316,27 @@ pre code { font: .88rem/1.55 var(--mono); color: var(--code-texto); background: 
 
 /* Código dentro de blocos nunca recebe o fundo do código "inline" */
 .code-bloco pre code { background: none; padding: 0; border-radius: 0; font-size: .88rem; }
+
+/* ---------- projetos guiados ---------- */
+.projetos { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin-bottom: 20px; }
+.projeto-card { display: flex; gap: 12px; align-items: center; text-decoration: none; color: var(--texto); background: var(--fundo2); border: 1px solid var(--borda); border-radius: 12px; padding: 12px; }
+.projeto-card:hover { border-color: var(--cor); }
+.projeto-num { width: 40px; height: 40px; flex-shrink: 0; border-radius: 10px; display: grid; place-items: center; font-weight: 800; border: 2px solid var(--cor); color: var(--cor); }
+.projeto-card.feito .projeto-num { background: var(--cor); color: #fff; }
+.projeto-txt { display: flex; flex-direction: column; }
+.projeto-txt small { color: var(--texto2); font-size: .8rem; }
+.projeto-progresso { position: sticky; top: calc(52px + env(safe-area-inset-top)); z-index: 5; display: flex; align-items: center; gap: 10px; background: var(--fundo); padding: 8px 0; font-size: .85rem; font-weight: 700; }
+.projeto-progresso .barra { flex: 1; margin: 0; }
+.projeto-progresso .barra-fill { background: var(--cor); }
+.passo-check { width: 100%; margin: 8px 0 18px; border-style: dashed; border-color: var(--cor); color: var(--cor); }
+.passo-check.feito { border-style: solid; background: var(--ok-suave); border-color: var(--ok); color: var(--ok); }
+
+/* ---------- Projetos finais ---------- */
+.finais-card { margin-top: 1rem; border-width: 2px; background: linear-gradient(135deg, color-mix(in srgb, var(--cor) 12%, var(--fundo2)), var(--fundo2)); }
+.finais-lista { display: grid; gap: .8rem; margin-top: 1rem; }
+.final-card { display: flex; gap: .9rem; align-items: flex-start; padding: 1rem; border-radius: 14px; border: 2px solid color-mix(in srgb, var(--cor) 35%, var(--borda)); background: var(--fundo2); color: var(--texto); text-decoration: none; }
+.final-card:hover { border-color: var(--cor); }
+.final-card.feito { border-color: var(--cor); }
+.final-card.feito .projeto-num { background: var(--cor); color: #fff; }
+.final-card .projeto-num { flex: none; }
+.final-resumo { display: block; margin: .25rem 0; line-height: 1.45; }
