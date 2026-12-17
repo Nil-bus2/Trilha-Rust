@@ -10,6 +10,6 @@
 // NUNCA coloque aqui a chave secreta (sb_secret_...) nem a service_role.
 // =====================================================================
 window.TRILHA_CONFIG = {
-  supabaseUrl: "",   // ex.: "https://abcdefghijklmnop.supabase.co"
-  supabaseKey: ""    // ex.: "sb_publishable_xxxxxxxxxxxxxxxx"
+  supabaseUrl: "https://yeickdadbepfueipgcak.supabase.co/rest/v1/",   // ex.: "https://abcdefghijklmnop.supabase.co"
+  supabaseKey: "sb_publishable_ovf4r9ptt9y6pZ48doaTGw_85CKHJp7"    // ex.: "sb_publishable_xxxxxxxxxxxxxxxx"
 };
