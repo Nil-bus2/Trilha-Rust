@@ -2,7 +2,7 @@
 // app.js — o "cérebro" do aplicativo.
 //
 // Organização deste arquivo:
-//   1. Estado e gravação do progresso (localStorage)
+//   1. Estado, gravação local e sincronização com a conta (Supabase, via conta.js)
 //   2. Gamificação: XP, ranks, sequência de dias, meta diária, conquistas
 //   3. Carregamento das lições (.md)
 //   4. Telas (início, nível, lição, quiz, revisão, conquistas, ajustes)
@@ -13,7 +13,9 @@
   "use strict";
 
   const $app = document.getElementById("app");
-  const CHAVE = "trilha-rust-v1";
+  const CHAVE = "trilha-rust-v1";                    // progresso de ANTES do login (só para migrar)
+  const CHAVE_VISITANTE = "trilha-rust-visitante";   // ajustes de quem não entrou (ex.: tema)
+  const CHAVE_ULTIMO = "trilha-rust-ultimo-usuario"; // quem estava logado neste aparelho
 
   // ===================================================================
   // 1. ESTADO
@@ -31,24 +33,146 @@
       sequencia: { atual: 0, melhor: 0, ultimoDia: null },
       diario: { dia: null, xp: 0, metaBatida: false },
       conquistas: {},      // { primeira_licao: "2026-12-16" }
-      ajustes: { tema: "auto", livre: false, meta: 50 }
+      ajustes: { tema: "auto", livre: false, meta: 50 },
+      atualizadoEm: ""     // data da última alteração (decide empates ao juntar aparelhos)
     };
   }
 
-  function carregar() {
-    try {
-      const s = JSON.parse(localStorage.getItem(CHAVE));
-      if (s) {
-        const base = estadoInicial();
-        return Object.assign(base, s, { ajustes: Object.assign(base.ajustes, s.ajustes || {}) });
-      }
-    } catch (e) { /* armazenamento indisponível ou corrompido: começa do zero */ }
-    return estadoInicial();
+  const logado = () => Boolean(Conta.usuario);
+
+  // Cada aluno tem a própria cópia local (o servidor é a fonte oficial).
+  function chaveDoEstado() {
+    return Conta.usuario ? CHAVE + ":" + Conta.usuario.id : CHAVE_VISITANTE;
   }
 
+  function ler(chave) {
+    try { return JSON.parse(localStorage.getItem(chave)); } catch (e) { return null; }
+  }
+
+  // Completa campos que faltam (estados salvos por versões antigas do app).
+  function normalizar(s) {
+    const base = estadoInicial();
+    if (!s || typeof s !== "object") return base;
+    return Object.assign(base, s, {
+      ajustes: Object.assign(base.ajustes, s.ajustes || {}),
+      sequencia: Object.assign(base.sequencia, s.sequencia || {}),
+      diario: Object.assign(base.diario, s.diario || {}),
+      licoes: s.licoes || {}, projetos: s.projetos || {}, acertos: s.acertos || {},
+      erros: Array.isArray(s.erros) ? s.erros : [], conquistas: s.conquistas || {}
+    });
+  }
+
+  function carregar() { return normalizar(ler(chaveDoEstado())); }
+
   let E = carregar();
+
+  function gravarLocal() {
+    try { localStorage.setItem(chaveDoEstado(), JSON.stringify(E)); } catch (e) { /* modo privado etc. */ }
+  }
+
   function salvar() {
-    try { localStorage.setItem(CHAVE, JSON.stringify(E)); } catch (e) { /* modo privado etc. */ }
+    if (!logado()) return;            // visitante não registra progresso
+    E.atualizadoEm = new Date().toISOString();
+    gravarLocal();
+    agendarSync();
+  }
+
+  // Junta dois estados (ex.: o do celular e o do computador) SEM perder nada:
+  // de cada informação, fica a versão "mais avançada".
+  //  - números que só crescem (XP, acertos, recordes): o maior
+  //  - lições e projetos: lida/concluída se estiver em qualquer um; passos somados
+  //  - conquistas: todas, com a data mais antiga
+  //  - caderno de erros e ajustes: os do estado alterado por último
+  // Limitação consciente: XP ganho em DOIS aparelhos offline ao mesmo tempo
+  // fica com o maior dos dois, e não com a soma.
+  function mesclar(x, y) {
+    const a = normalizar(x), b = normalizar(y);
+    const r = estadoInicial();
+    const uniao = (p = [], q = []) => Array.from(new Set([...p, ...q])).sort((m, n) => m - n);
+    ["xp", "respondidas", "certas", "perfeitos", "melhorCombo", "revisaoCertas", "relampagoRecorde"]
+      .forEach(k => { r[k] = Math.max(a[k] || 0, b[k] || 0); });
+
+    for (const id of new Set([...Object.keys(a.licoes), ...Object.keys(b.licoes)])) {
+      const p = a.licoes[id] || {}, q = b.licoes[id] || {};
+      r.licoes[id] = {
+        lida: Boolean(p.lida || q.lida),
+        melhor: Math.max(p.melhor || 0, q.melhor || 0),
+        concluida: Boolean(p.concluida || q.concluida),
+        tentativas: Math.max(p.tentativas || 0, q.tentativas || 0)
+      };
+    }
+    for (const id of new Set([...Object.keys(a.projetos), ...Object.keys(b.projetos)])) {
+      const p = a.projetos[id] || {}, q = b.projetos[id] || {};
+      r.projetos[id] = { passos: uniao(p.passos, q.passos), pagos: uniao(p.pagos, q.pagos), concluido: Boolean(p.concluido || q.concluido) };
+    }
+    r.acertos = Object.assign({}, b.acertos, a.acertos);
+    for (const id of new Set([...Object.keys(a.conquistas), ...Object.keys(b.conquistas)])) {
+      r.conquistas[id] = [a.conquistas[id], b.conquistas[id]].filter(Boolean).sort()[0];
+    }
+    const recente = (a.atualizadoEm || "") >= (b.atualizadoEm || "") ? a : b;
+    r.erros = recente.erros.slice();
+    r.ajustes = Object.assign({}, recente.ajustes);
+    r.atualizadoEm = recente.atualizadoEm;
+
+    const sa = a.sequencia, sb = b.sequencia;
+    const seqRecente = (sa.ultimoDia || "") > (sb.ultimoDia || "") ? sa : (sb.ultimoDia || "") > (sa.ultimoDia || "") ? sb : (sa.atual >= sb.atual ? sa : sb);
+    r.sequencia = { atual: seqRecente.atual, ultimoDia: seqRecente.ultimoDia, melhor: Math.max(sa.melhor, sb.melhor, seqRecente.atual) };
+
+    const da = a.diario, db = b.diario;
+    r.diario = da.dia === db.dia
+      ? { dia: da.dia, xp: Math.max(da.xp, db.xp), metaBatida: da.metaBatida || db.metaBatida }
+      : Object.assign({}, (da.dia || "") > (db.dia || "") ? da : db);
+    return r;
+  }
+
+  // ---------- sincronização com a conta ----------
+  // A cada alteração, espera 1,5 s sem novas mudanças (para não gravar a cada
+  // clique) e então: baixa o progresso do servidor, junta com o local e envia.
+  let timerSync = null, sincronizando = false;
+  const sync = { ultima: null, erro: "" };
+
+  function agendarSync(ms = 1500) {
+    clearTimeout(timerSync);
+    timerSync = setTimeout(sincronizar, ms);
+  }
+
+  // Resumo do que o aluno vê: se mudar depois de juntar, a tela é redesenhada.
+  function assinatura(s) {
+    return [s.xp, Object.values(s.licoes).filter(l => l.concluida).length, Object.values(s.licoes).filter(l => l.lida).length,
+      Object.values(s.projetos).reduce((t, p) => t + p.passos.length, 0), Object.keys(s.conquistas).length, s.erros.length].join("|");
+  }
+
+  async function sincronizar() {
+    if (!logado()) return;
+    if (!navigator.onLine) { sync.erro = "sem internet: as mudanças serão enviadas quando a conexão voltar"; return; }
+    if (sincronizando) { agendarSync(); return; }
+    sincronizando = true;
+    const uid = Conta.usuario.id;
+    try {
+      const remoto = await Conta.baixarProgresso();
+      if (!Conta.usuario || Conta.usuario.id !== uid) return;   // saiu no meio do caminho
+      const antes = assinatura(E);
+      if (remoto) E = mesclar(E, remoto);
+      gravarLocal();
+      await Conta.enviarProgresso(E);
+      sync.ultima = new Date();
+      sync.erro = "";
+      if (assinatura(E) !== antes) {
+        atualizarTopo();
+        // Não redesenha no meio de um quiz ou de um formulário.
+        if (!/^#\/(quiz|revisao|relampago|entrar|nova-senha)/.test(location.hash)) rotear();
+      }
+    } catch (e) {
+      sync.erro = e.message;
+      console.warn("sincronização adiada:", e.message);
+    } finally {
+      sincronizando = false;
+    }
+  }
+
+  // Registra uma atividade no histórico do aluno (tabela "historico").
+  function registrar(tipo, referencia, xp, detalhes) {
+    if (logado()) Conta.registrar({ tipo, referencia, xp, detalhes });
   }
 
   // ===================================================================
@@ -137,6 +261,7 @@
     E.conquistas[id] = hojeStr();
     const c = CONQUISTAS.find(c => c.id === id);
     if (c) toast(`${c.ico} Conquista: ${c.nome}`, "conquista");
+    registrar("conquista", id, 0, {});
   }
 
   function verificarConquistas() {
@@ -199,6 +324,9 @@
     if (E.ajustes.livre || i === 0) return true;
     return progressoNivel(CURSO[i - 1]).pct >= 0.7;
   }
+
+  // Ler é livre para todos. FAZER (quiz, passos, XP) exige conta e nível liberado.
+  function podeFazer(nIdx) { return logado() && nivelLiberado(nIdx); }
 
   function acharLicao(id) {
     for (let n = 0; n < CURSO.length; n++) {
@@ -283,17 +411,57 @@
     const r = rankAtual();
     const el = document.getElementById("topo-status");
     if (!el) return;
+    if (!logado()) {
+      el.innerHTML = `<a class="btn-entrar" href="#/entrar" data-volta="">Entrar</a>`;
+      return;
+    }
     const hoje = hojeStr();
     const ativoHoje = E.sequencia.ultimoDia === hoje;
     const seqValida = ativoHoje || E.sequencia.ultimoDia === ontemStr() ? E.sequencia.atual : 0;
     el.innerHTML =
       `<span class="chip" title="Sequência de dias">${ativoHoje ? "🔥" : "🩶"} ${seqValida}</span>` +
       `<span class="chip" title="XP total">⭐ ${E.xp}</span>` +
-      `<span class="chip chip-rank" title="${h(r.nome)}">${r.ico}</span>`;
+      `<span class="chip chip-rank" title="${h(r.nome)}">${r.ico}</span>` +
+      `<a class="avatar" href="#/conta" title="Minha conta: ${h(Conta.nome)}">${avatarHtml()}</a>`;
+  }
+
+  function avatarHtml(grande) {
+    const url = Conta.avatar;
+    const ini = (Conta.nome || "?").trim().charAt(0).toUpperCase();
+    return url && /^https:\/\//.test(url)
+      ? `<img src="${h(url)}" alt="" referrerpolicy="no-referrer" class="${grande ? "avatar-g" : ""}">`
+      : `<span class="avatar-ini ${grande ? "avatar-g" : ""}">${h(ini)}</span>`;
+  }
+
+  // Cartão que convida o visitante a entrar. "data-volta" guarda a tela atual
+  // para o aluno voltar exatamente a ela depois do login.
+  function chamadaLogin(texto, volta = location.hash) {
+    return `
+      <div class="chamada-login">
+        <div class="cl-ico">🔐</div>
+        <div class="cl-txt"><strong>Entre para fazer a trilha</strong><p>${h(texto)}</p></div>
+        <div class="cl-botoes">
+          <a class="btn btn-primario" href="#/entrar" data-volta="${h(volta)}">Entrar</a>
+          <a class="btn" href="#/entrar/cadastro" data-volta="${h(volta)}">Criar conta grátis</a>
+        </div>
+      </div>`;
+  }
+
+  function avisoBloqueio(nIdx) {
+    const anterior = CURSO[nIdx - 1];
+    return `<div class="aviso-bloqueio">🔒 Você pode ler este conteúdo, mas os quizzes e passos são liberados ao concluir 70% do nível <strong>${h(anterior ? anterior.nome : "anterior")}</strong> (ou ative o modo livre em <a href="#/ajustes">Ajustes</a>).</div>`;
+  }
+
+  function telaSoParaAlunos(ico, titulo, texto) {
+    $app.innerHTML = `
+      <nav class="migalha"><a href="#/">Início</a> › ${h(titulo)}</nav>
+      <div class="vazio"><div class="vazio-ico">${ico}</div><h1>${h(titulo)}</h1></div>
+      ${chamadaLogin(texto)}`;
   }
 
   // ---------- Início ----------
   function telaInicio() {
+    if (!logado()) return telaInicioVisitante();
     const r = rankAtual();
     const hoje = hojeStr();
     const xpHoje = E.diario.dia === hoje ? E.diario.xp : 0;
@@ -338,44 +506,56 @@
         <div class="stat"><strong>${Object.values(E.projetos || {}).filter(p => p.concluido).length}/${TOTAL_PROJETOS}</strong><span>projetos feitos</span></div>
       </div>
 
-      <h2 class="secao-titulo">Trilha de aprendizado</h2>
-      <div class="niveis">
-        ${CURSO.map((n, i) => {
-          const p = progressoNivel(n);
-          const pp = progressoProjetos(n);
-          const lib = nivelLiberado(i);
-          return `
-          <a class="nivel-card ${lib ? "" : "bloqueado"}" href="${lib ? "#/nivel/" + n.id : "#/"}" data-bloqueado="${lib ? "" : "1"}" style="--cor:${n.cor}">
-            <div class="nivel-topo"><span class="nivel-emoji">${n.emoji}</span><span class="nivel-cap">${h(n.capitulos)}</span>${lib ? "" : '<span class="cadeado">🔒</span>'}</div>
-            <div class="nivel-nome">${h(n.nome)}</div>
-            <p>${h(n.descricao)}</p>
-            ${barra(p.pct, n.cor)}
-            <div class="nivel-rodape">${p.feitas}/${p.total} lições · ${pp.feitos}/${pp.total} projetos ${lib ? "" : "· conclua 70% do nível anterior"}</div>
-          </a>`;
-        }).join("")}
-      </div>
-      ${(() => {
-        const lib = nivelLiberado(CURSO.length);
-        const pp = progressoProjetos(FINAIS);
-        return `
-      <a class="nivel-card finais-card ${lib ? "" : "bloqueado"}" href="${lib ? "#/nivel/finais" : "#/"}" data-bloqueado="${lib ? "" : "1"}" style="--cor:${FINAIS.cor}">
-        <div class="nivel-topo"><span class="nivel-emoji">${FINAIS.emoji}</span><span class="nivel-cap">${h(FINAIS.capitulos)}</span>${lib ? "" : '<span class="cadeado">🔒</span>'}</div>
-        <div class="nivel-nome">${h(FINAIS.nome)}</div>
-        <p>${h(FINAIS.descricao)}</p>
-        ${barra(pp.pct, FINAIS.cor)}
-        <div class="nivel-rodape">${pp.feitos}/${pp.total} projetos ${lib ? "" : "· conclua 70% do Expert"}</div>
-      </a>`;
-      })()}
+      ${cartoesTrilha()}
 
       <div class="atalhos">
         <a class="atalho" href="#/revisao">📓 Caderno de erros <span class="badge">${E.erros.length}</span></a>
         <a class="atalho" href="#/relampago">⚡ Desafio relâmpago</a>
       </div>`;
+  }
 
-    $app.querySelectorAll("[data-bloqueado='1']").forEach(a => a.addEventListener("click", ev => {
-      ev.preventDefault();
-      toast("🔒 Conclua 70% do nível anterior para liberar (ou ative o modo livre em Ajustes).", "info");
-    }));
+  // Os cartões dos níveis e dos projetos finais (usados por alunos e visitantes).
+  // Todos abrem para leitura; o cadeado indica que os quizzes ainda estão bloqueados.
+  function cartoesTrilha() {
+    const aluno = logado();
+    const cartao = (n, i, finais) => {
+      const lib = !aluno || nivelLiberado(i);
+      const p = progressoNivel(n);
+      const pp = progressoProjetos(n);
+      const rodape = aluno
+        ? (finais ? `${pp.feitos}/${pp.total} projetos` : `${p.feitas}/${p.total} lições · ${pp.feitos}/${pp.total} projetos`) +
+          (lib ? "" : ` · quizzes liberados com 70% do ${finais ? "Expert" : "nível anterior"}`)
+        : (finais ? `${pp.total} projetos` : `${p.total} lições · ${pp.total} projetos`);
+      return `
+          <a class="nivel-card ${finais ? "finais-card" : ""} ${lib ? "" : "bloqueado"}" href="#/nivel/${n.id}" style="--cor:${n.cor}">
+            <div class="nivel-topo"><span class="nivel-emoji">${n.emoji}</span><span class="nivel-cap">${h(n.capitulos)}</span>${lib ? "" : '<span class="cadeado" title="Quizzes bloqueados">🔒</span>'}</div>
+            <div class="nivel-nome">${h(n.nome)}</div>
+            <p>${h(n.descricao)}</p>
+            ${aluno ? barra(finais ? pp.pct : p.pct, n.cor) : ""}
+            <div class="nivel-rodape">${rodape}</div>
+          </a>`;
+    };
+    return `
+      <h2 class="secao-titulo">Trilha de aprendizado</h2>
+      <div class="niveis">${CURSO.map((n, i) => cartao(n, i, false)).join("")}</div>
+      ${cartao(FINAIS, CURSO.length, true)}`;
+  }
+
+  // ---------- Início do visitante ----------
+  function telaInicioVisitante() {
+    const totalLicoes = CURSO.reduce((s, n) => s + n.licoes.length, 0);
+    $app.innerHTML = `
+      <section class="boas-vindas">
+        <div class="bv-ferris">🦀</div>
+        <h1>Aprenda Rust do zero ao expert, em português</h1>
+        <p>${totalLicoes} lições com quiz e ${TOTAL_PROJETOS} projetos guiados, com XP, conquistas, sequência de dias e o seu histórico salvo na nuvem.</p>
+        <div class="bv-botoes">
+          <a class="btn btn-primario" href="#/entrar/cadastro" data-volta="#/">Criar conta grátis</a>
+          <a class="btn" href="#/entrar" data-volta="#/">Já tenho conta</a>
+        </div>
+        <p class="bv-nota">👀 <strong>Modo visitante:</strong> leia todas as lições e projetos à vontade. Para fazer os quizzes, marcar passos, ganhar XP e guardar seu histórico, entre na sua conta.</p>
+      </section>
+      ${cartoesTrilha()}`;
   }
 
   // ---------- Nível ----------
@@ -384,7 +564,6 @@
     const i = CURSO.findIndex(n => n.id === id);
     if (i < 0) return telaNaoEncontrada();
     const n = CURSO[i];
-    if (!nivelLiberado(i)) { location.hash = "#/"; return; }
     const p = progressoNivel(n);
     const prox = n.licoes.find(l => !infoLicao(l.id).concluida);
 
@@ -396,13 +575,14 @@
           <h1>Nível ${h(n.nome)}</h1>
           <p>${h(n.descricao)} <span class="muted">(${h(n.capitulos)} do livro)</span></p>
           ${barra(p.pct, n.cor)}
-          <small>${p.feitas} de ${p.total} lições concluídas</small>
+          ${logado() ? `<small>${p.feitas} de ${p.total} lições concluídas</small>` : `<small>${p.total} lições · ${n.projetos.length} projetos</small>`}
         </div>
       </header>
+      ${!logado() ? chamadaLogin("Você pode ler todas as lições. Com uma conta, faz os quizzes, ganha XP e o seu progresso fica salvo.") : nivelLiberado(i) ? "" : avisoBloqueio(i)}
       <ol class="trilha" style="--cor:${n.cor}">
         ${n.licoes.map((l, k) => {
           const inf = infoLicao(l.id);
-          const estado = inf.concluida ? "feita" : inf.lida ? "lida" : (prox && prox.id === l.id ? "atual" : "nova");
+          const estado = !logado() ? "nova" : inf.concluida ? "feita" : inf.lida ? "lida" : (prox && prox.id === l.id ? "atual" : "nova");
           const ico = inf.concluida ? (inf.melhor === 1 ? "⭐" : "✓") : inf.lida ? "📖" : k + 1;
           return `
           <li class="no no-${estado}">
@@ -410,7 +590,7 @@
               <span class="no-bola">${ico}</span>
               <span class="no-txt">
                 <span class="no-titulo">${h(l.titulo)}</span>
-                <span class="no-sub">${inf.concluida ? `Melhor resultado: ${Math.round(inf.melhor * 100)}%` : inf.lida ? "Lida · falta o quiz" : estado === "atual" ? "Próxima lição recomendada" : "Não iniciada"}</span>
+                <span class="no-sub">${!logado() ? "Ler a lição" : inf.concluida ? `Melhor resultado: ${Math.round(inf.melhor * 100)}%` : inf.lida ? "Lida · falta o quiz" : estado === "atual" ? "Próxima lição recomendada" : "Não iniciada"}</span>
               </span>
             </a>
           </li>`;
@@ -433,7 +613,6 @@
 
   // ---------- Projetos finais ----------
   function telaFinais() {
-    if (!nivelLiberado(CURSO.length)) { location.hash = "#/"; return; }
     const f = FINAIS;
     const pp = progressoProjetos(f);
     $app.innerHTML = `
@@ -444,9 +623,10 @@
           <h1>${h(f.nome)}</h1>
           <p>${h(f.descricao)}</p>
           ${barra(pp.pct, f.cor)}
-          <small>${pp.feitos} de ${pp.total} projetos concluídos</small>
+          ${logado() ? `<small>${pp.feitos} de ${pp.total} projetos concluídos</small>` : ""}
         </div>
       </header>
+      ${!logado() ? chamadaLogin("Leia os quatro projetos à vontade. Com uma conta, marca os passos, ganha XP e guarda seu histórico.") : nivelLiberado(CURSO.length) ? "" : avisoBloqueio(CURSO.length)}
       <p class="muted">Cada projeto é uma aplicação completa, em vários arquivos, que você monta do zero com o Cargo. Cada passo vale ${XP.PASSO} XP e cada projeto concluído, mais ${XP.PROJETO} XP. Precisa do Rust instalado no computador.</p>
       <div class="finais-lista" style="--cor:${f.cor}">
         ${f.projetos.map((pr, k) => {
@@ -466,7 +646,6 @@
   async function telaProjeto(id) {
     const a = acharProjeto(id);
     if (!a) return telaNaoEncontrada();
-    if (!nivelLiberado(a.nIdx)) { location.hash = "#/"; return; }
     $app.innerHTML = `<div class="carregando">Carregando projeto…</div>`;
     let dados;
     try { dados = await carregarLicao(a.projeto); }
@@ -507,6 +686,15 @@
     if (atual !== null) inserir(null);
     const total = contador;
 
+    // Visitante (ou nível ainda bloqueado): lê o projeto, mas sem os botões de passo.
+    if (!podeFazer(a.nIdx)) {
+      botoes.forEach(b => b.remove());
+      const msg = logado() ? avisoBloqueio(a.nIdx) : chamadaLogin(`Este projeto tem ${total} passos. Entre para marcar cada passo, ganhar ${XP.PASSO} XP por passo e ${XP.PROJETO} XP ao concluir.`);
+      document.getElementById("proj-prog").innerHTML = msg;
+      document.getElementById("proj-fim").innerHTML = msg;
+      return;
+    }
+
     function desenhar() {
       const inf = infoProjeto(id);
       botoes.forEach(b => {
@@ -531,10 +719,13 @@
         inf.passos = inf.passos.filter(x => x !== k);
       } else {
         inf.passos.push(k);
-        if (!inf.pagos.includes(k)) { inf.pagos.push(k); ganharXP(XP.PASSO, `passo ${k + 1}`); }
+        const primeiraVez = !inf.pagos.includes(k);
+        if (primeiraVez) { inf.pagos.push(k); ganharXP(XP.PASSO, `passo ${k + 1}`); }
+        registrar("passo", id, primeiraVez ? XP.PASSO : 0, { passo: k + 1, total });
         if (!inf.concluido && inf.passos.length === total) {
           inf.concluido = true;
           ganharXP(XP.PROJETO, "projeto concluído");
+          registrar("projeto_concluido", id, XP.PROJETO, { passos: total });
           toast("🏆 Projeto concluído!", "ok");
         }
       }
@@ -547,7 +738,6 @@
   async function telaLicao(id) {
     const a = acharLicao(id);
     if (!a) return telaNaoEncontrada();
-    if (!nivelLiberado(a.nIdx)) { location.hash = "#/"; return; }
     $app.innerHTML = `<div class="carregando">Carregando lição…</div>`;
     let dados;
     try { dados = await carregarLicao(a.licao); }
@@ -565,6 +755,8 @@
         </header>
         <div class="licao-corpo">${MD.render(dados.conteudo)}</div>
         <footer class="licao-fim">
+          ${!logado() ? chamadaLogin(`Esta lição tem um quiz de ${nq} perguntas. Entre para responder, ganhar XP e registrar seu progresso.`)
+          : !nivelLiberado(a.nIdx) ? avisoBloqueio(a.nIdx) : `
           <div class="quiz-chamada">
             <div class="quiz-ico">🧪</div>
             <div>
@@ -573,14 +765,19 @@
               ${inf.concluida ? `<p class="ok-txt">✓ Concluída · melhor resultado ${Math.round(inf.melhor * 100)}%</p>` : ""}
             </div>
           </div>
-          <button class="btn btn-primario" id="btn-quiz">${inf.lida ? "Fazer o quiz" : `Marcar como lida (+${XP.LIDA} XP) e fazer o quiz`}</button>
+          <button class="btn btn-primario" id="btn-quiz">${inf.lida ? "Fazer o quiz" : `Marcar como lida (+${XP.LIDA} XP) e fazer o quiz`}</button>`}
         </footer>
       </article>`;
 
     ativarBlocosDeCodigo($app);
-    document.getElementById("btn-quiz").addEventListener("click", () => {
+    const btnQuiz = document.getElementById("btn-quiz");
+    if (btnQuiz) btnQuiz.addEventListener("click", () => {
       const info = E.licoes[id] = infoLicao(id);
-      if (!info.lida) { info.lida = true; ganharXP(XP.LIDA, "lição lida"); }
+      if (!info.lida) {
+        info.lida = true;
+        ganharXP(XP.LIDA, "lição lida");
+        registrar("licao_lida", id, XP.LIDA, {});
+      }
       salvar();
       location.hash = "#/quiz/" + id;
     });
@@ -715,7 +912,12 @@
   async function telaQuiz(id) {
     const a = acharLicao(id);
     if (!a) return telaNaoEncontrada();
-    if (!nivelLiberado(a.nIdx)) { location.hash = "#/"; return; }
+    if (!logado()) {
+      try { sessionStorage.setItem("trilha-volta", "#/quiz/" + id); } catch (e) { }
+      location.hash = "#/entrar";
+      return;
+    }
+    if (!nivelLiberado(a.nIdx)) { location.hash = "#/licao/" + id; return; }
     const dados = await carregarLicao(a.licao);
     if (!dados.perguntas.length) { location.hash = "#/licao/" + id; return; }
 
@@ -737,6 +939,8 @@
         if (pct === 1 && !jaPerfeita) { E.perfeitos++; bonus += XP.PERFEITO; }
         salvar();
         if (bonus) ganharXP(bonus, pct === 1 ? "quiz perfeito" : "lição concluída");
+        registrar("quiz", id, xpSessao + bonus, { certas, total, pct: Math.round(pct * 100) });
+        if (info.concluida && !jaConcluida) registrar("licao_concluida", id, 0, { pct: Math.round(pct * 100) });
         verificarConquistas(); salvar();
         const seguinte = licaoSeguinte(id);
         telaResultado({
@@ -771,6 +975,7 @@
 
   // ---------- Caderno de erros ----------
   async function telaRevisao() {
+    if (!logado()) return telaSoParaAlunos("📓", "Caderno de erros", "O caderno guarda as perguntas que você errou nos quizzes, para revisar depois. Entre para começar.");
     if (!E.erros.length) {
       $app.innerHTML = `
         <nav class="migalha"><a href="#/">Início</a> › Caderno de erros</nav>
@@ -795,6 +1000,7 @@
     rodarQuiz({
       perguntas: embaralhar(lista), modo: "revisao", titulo: "Caderno de erros", voltar: "#/",
       aoTerminar: ({ certas, total, xpSessao }) => {
+        registrar("revisao", "", xpSessao, { certas, total });
         verificarConquistas(); salvar();
         telaResultado({
           pct: certas / total, certas, total, xp: xpSessao,
@@ -807,6 +1013,7 @@
 
   // ---------- Desafio relâmpago: 10 perguntas sorteadas das lições já lidas ----------
   async function telaRelampago() {
+    if (!logado()) return telaSoParaAlunos("⚡", "Desafio relâmpago", "10 perguntas sorteadas das lições que você já leu, valendo XP e recorde pessoal. Entre para jogar.");
     const lidas = [];
     CURSO.forEach(n => n.licoes.forEach(l => { if (infoLicao(l.id).lida) lidas.push(l); }));
     if (lidas.length < 2) {
@@ -828,6 +1035,7 @@
       aoTerminar: ({ certas, total, xpSessao }) => {
         const recorde = certas > E.relampagoRecorde;
         E.relampagoRecorde = Math.max(E.relampagoRecorde, total === 10 ? certas : 0);
+        registrar("relampago", "", xpSessao, { certas, total, recorde });
         verificarConquistas(); salvar();
         telaResultado({
           pct: certas / total, certas, total, xp: xpSessao,
@@ -846,6 +1054,7 @@
 
   // ---------- Conquistas ----------
   function telaConquistas() {
+    if (!logado()) return telaSoParaAlunos("🏅", "Conquistas", `São ${CONQUISTAS.length} conquistas e ${RANKS.length} ranks para desbloquear estudando. Entre para começar a colecionar.`);
     const r = rankAtual();
     $app.innerHTML = `
       <nav class="migalha"><a href="#/">Início</a> › Conquistas</nav>
@@ -877,7 +1086,9 @@
         </div>
       </section>
 
-      <section class="painel">
+      ${!logado() ? chamadaLogin("Com uma conta você define sua meta diária, usa o modo livre e tem o progresso salvo e sincronizado entre aparelhos.", "#/ajustes") : ""}
+
+      ${logado() ? `<section class="painel">
         <h2>Meta diária</h2>
         <div class="seg" id="seg-meta">
           ${[[30, "Leve · 30 XP"], [50, "Regular · 50 XP"], [100, "Intensa · 100 XP"], [200, "Maratona · 200 XP"]].map(([v, t]) => `<button data-v="${v}" class="${aj.meta === v ? "on" : ""}">${t}</button>`).join("")}
@@ -886,8 +1097,8 @@
 
       <section class="painel">
         <h2>Modo livre</h2>
-        <label class="toggle"><input type="checkbox" id="chk-livre" ${aj.livre ? "checked" : ""}><span>Liberar todos os níveis sem precisar concluir os anteriores</span></label>
-      </section>
+        <label class="toggle"><input type="checkbox" id="chk-livre" ${aj.livre ? "checked" : ""}><span>Liberar os quizzes e projetos de todos os níveis sem precisar concluir os anteriores</span></label>
+      </section>` : ""}
 
       <section class="painel">
         <h2>Uso offline</h2>
@@ -901,15 +1112,16 @@
         <p class="muted pequeno">No iPhone: abra no Safari, toque em Compartilhar e depois em “Adicionar à Tela de Início”.</p>
       </section>
 
-      <section class="painel">
+      ${logado() ? `<section class="painel">
         <h2>Progresso</h2>
-        <p>O progresso fica salvo neste navegador. Para levar a outro aparelho, exporte e importe o arquivo.</p>
+        <p>Seu progresso fica salvo na sua conta e sincroniza sozinho entre todos os aparelhos em que você entrar. Veja o histórico em <a href="#/conta">Minha conta</a>.</p>
+        <p class="muted pequeno">Exportar gera uma cópia de segurança em arquivo. Importar junta o arquivo com o que já está na conta, sem apagar nada.</p>
         <div class="linha-botoes">
           <button class="btn" id="btn-exportar">Exportar progresso</button>
           <label class="btn">Importar progresso<input type="file" id="inp-importar" accept="application/json" hidden></label>
-          <button class="btn btn-perigo" id="btn-zerar">Zerar tudo</button>
+          <button class="btn btn-perigo" id="btn-zerar">Zerar progresso</button>
         </div>
-      </section>
+      </section>` : ""}
 
       <section class="painel">
         <h2>Sobre</h2>
@@ -918,12 +1130,15 @@
         Os textos, exemplos e quizzes deste app são próprios e em português; cada lição traz o link para o capítulo original.</p>
       </section>`;
 
+    // Visitante também escolhe o tema (fica só neste aparelho).
+    const salvarAjustes = () => { if (logado()) salvar(); else gravarLocal(); };
     const seg = (id, campo, conv) => document.querySelectorAll(`#${id} button`).forEach(b => b.addEventListener("click", () => {
-      E.ajustes[campo] = conv(b.dataset.v); salvar(); aplicarTema(); telaAjustes();
+      E.ajustes[campo] = conv(b.dataset.v); salvarAjustes(); aplicarTema(); telaAjustes();
     }));
     seg("seg-tema", "tema", v => v);
     seg("seg-meta", "meta", v => +v);
-    document.getElementById("chk-livre").addEventListener("change", ev => { E.ajustes.livre = ev.target.checked; salvar(); });
+    const chkLivre = document.getElementById("chk-livre");
+    if (chkLivre) chkLivre.addEventListener("change", ev => { E.ajustes.livre = ev.target.checked; salvar(); });
 
     document.getElementById("btn-baixar").addEventListener("click", async () => {
       const st = document.getElementById("baixar-status");
@@ -945,6 +1160,8 @@
       document.getElementById("instalar-box").hidden = true;
     });
 
+    if (!logado()) return;   // as ações abaixo só existem para quem está logado
+
     document.getElementById("btn-exportar").addEventListener("click", () => {
       const blob = new Blob([JSON.stringify(E, null, 2)], { type: "application/json" });
       const a = document.createElement("a");
@@ -959,17 +1176,284 @@
       try {
         const dados = JSON.parse(await f.text());
         if (typeof dados.xp !== "number" || typeof dados.licoes !== "object") throw new Error();
-        dados.projetos = dados.projetos || {};
-        localStorage.setItem(CHAVE, JSON.stringify(dados));
-        E = carregar(); aplicarTema(); atualizarTopo();
-        toast("Progresso importado!", "ok");
+        E = mesclar(E, dados);
+        salvar(); aplicarTema(); atualizarTopo();
+        toast("Progresso importado e juntado ao da sua conta!", "ok");
         telaAjustes();
       } catch (e) { toast("Arquivo inválido.", "info"); }
     });
-    document.getElementById("btn-zerar").addEventListener("click", () => {
-      if (!confirm("Apagar todo o progresso, XP e conquistas? Isso não pode ser desfeito.")) return;
-      E = estadoInicial(); salvar(); aplicarTema(); atualizarTopo(); location.hash = "#/";
+    document.getElementById("btn-zerar").addEventListener("click", async () => {
+      if (!confirm("Zerar XP, lições, projetos e conquistas da sua conta em TODOS os aparelhos? O histórico de atividades é mantido. Isso não pode ser desfeito.")) return;
+      const ajustes = E.ajustes;
+      E = estadoInicial(); E.ajustes = ajustes; E.atualizadoEm = new Date().toISOString();
+      gravarLocal();
+      // Aqui NÃO juntamos com o servidor (juntar traria tudo de volta): sobrescrevemos.
+      try { await Conta.enviarProgresso(E); toast("Progresso zerado.", "info"); }
+      catch (e) { toast("⚠️ Zerado neste aparelho, mas não no servidor: " + e.message, "info"); }
+      aplicarTema(); atualizarTopo(); location.hash = "#/";
     });
+  }
+
+  // ---------- Entrar / criar conta / esqueci a senha ----------
+  function telaEntrar(modo) {
+    if (logado()) { location.hash = "#/conta"; return; }
+    modo = ["cadastro", "senha"].includes(modo) ? modo : "entrar";
+    if (!Conta.configurado) {
+      $app.innerHTML = `
+        <nav class="migalha"><a href="#/">Início</a> › Entrar</nav>
+        <div class="vazio"><div class="vazio-ico">🛠️</div><h1>Login ainda não configurado</h1>
+        <p>Este site ainda não foi ligado a um projeto do Supabase. Quem publicou o site precisa preencher o arquivo <code>js/config.js</code> seguindo o guia <code>SUPABASE.md</code>.</p>
+        <p class="muted">Enquanto isso, todo o conteúdo pode ser lido no modo visitante.</p>
+        <a class="btn btn-primario" href="#/">Ver a trilha</a></div>`;
+      return;
+    }
+    const titulos = { entrar: "Entrar", cadastro: "Criar conta", senha: "Recuperar a senha" };
+    $app.innerHTML = `
+      <nav class="migalha"><a href="#/">Início</a> › ${titulos[modo]}</nav>
+      <section class="auth">
+        <div class="auth-topo"><span class="auth-ferris">🦀</span><h1>${titulos[modo]}</h1>
+          <p class="muted">${modo === "senha" ? "Enviaremos um link para você criar uma senha nova." : "Seu progresso e histórico ficam salvos na sua conta e acompanham você em qualquer aparelho."}</p></div>
+        ${modo !== "senha" ? `
+        <div class="seg auth-abas">
+          <a href="#/entrar" class="${modo === "entrar" ? "on" : ""}">Entrar</a>
+          <a href="#/entrar/cadastro" class="${modo === "cadastro" ? "on" : ""}">Criar conta</a>
+        </div>
+        <button class="btn btn-github" id="btn-github" type="button">
+          <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+          ${modo === "cadastro" ? "Criar conta com o GitHub" : "Entrar com o GitHub"}
+        </button>
+        <div class="auth-ou"><span>ou com e-mail</span></div>` : ""}
+        <form id="form-auth" class="auth-form" novalidate>
+          ${modo === "cadastro" ? `<label>Seu nome<input name="nome" autocomplete="name" maxlength="80" required></label>` : ""}
+          <label>E-mail<input name="email" type="email" autocomplete="email" required></label>
+          ${modo !== "senha" ? `<label>Senha<input name="senha" type="password" autocomplete="${modo === "cadastro" ? "new-password" : "current-password"}" minlength="8" required></label>` : ""}
+          ${modo === "cadastro" ? `<label>Repita a senha<input name="senha2" type="password" autocomplete="new-password" minlength="8" required></label>
+            <p class="muted pequeno">Mínimo de 8 caracteres. Use letras e números.</p>` : ""}
+          <div class="auth-msg" id="auth-msg" role="alert" hidden></div>
+          <button class="btn btn-primario" id="btn-enviar">${modo === "entrar" ? "Entrar" : modo === "cadastro" ? "Criar minha conta" : "Enviar link"}</button>
+        </form>
+        <div class="auth-links">
+          ${modo === "entrar" ? `<a href="#/entrar/senha">Esqueci a senha</a>` : `<a href="#/entrar">Voltar para entrar</a>`}
+          <a href="#/">Continuar como visitante</a>
+        </div>
+      </section>`;
+
+    const msg = document.getElementById("auth-msg");
+    const mostrar = (texto, tipo) => { msg.hidden = false; msg.className = "auth-msg " + (tipo || "erro"); msg.textContent = texto; };
+    const btn = document.getElementById("btn-enviar");
+    const ocupado = (sim, texto) => { btn.disabled = sim; if (texto) btn.textContent = texto; };
+
+    const gh = document.getElementById("btn-github");
+    if (gh) gh.addEventListener("click", async () => {
+      gh.disabled = true;
+      try { await Conta.entrarComGitHub(); }
+      catch (e) { gh.disabled = false; mostrar(e.message); }
+    });
+
+    document.getElementById("form-auth").addEventListener("submit", async ev => {
+      ev.preventDefault();
+      const f = Object.fromEntries(new FormData(ev.target));
+      const textoOriginal = btn.textContent;
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((f.email || "").trim())) return mostrar("Digite um e-mail válido.");
+      if (modo === "cadastro") {
+        if (!f.nome.trim()) return mostrar("Digite seu nome.");
+        if (f.senha.length < 8) return mostrar("A senha precisa ter pelo menos 8 caracteres.");
+        if (f.senha !== f.senha2) return mostrar("As duas senhas não são iguais.");
+      }
+      if (modo === "entrar" && !f.senha) return mostrar("Digite sua senha.");
+      ocupado(true, "Aguarde…");
+      try {
+        if (modo === "entrar") {
+          await Conta.entrar(f.email, f.senha);
+          // O resto (carregar o progresso, voltar para a tela de antes) acontece em aplicarSessao().
+        } else if (modo === "cadastro") {
+          const precisaConfirmar = await Conta.cadastrar(f.nome, f.email, f.senha);
+          if (precisaConfirmar) {
+            ev.target.reset();
+            mostrar(`Quase lá! Enviamos um link de confirmação para ${f.email.trim()}. Abra o e-mail NESTE navegador e clique no link para ativar a conta.`, "ok");
+          }
+        } else {
+          await Conta.recuperarSenha(f.email);
+          mostrar(`Se existir uma conta com ${f.email.trim()}, você vai receber um link para criar uma senha nova. Abra o link neste navegador.`, "ok");
+        }
+      } catch (e) {
+        mostrar(e.message);
+      } finally {
+        ocupado(false, textoOriginal);
+      }
+    });
+  }
+
+  // ---------- Nova senha (depois do link de recuperação) ----------
+  function telaNovaSenha() {
+    if (!logado()) {
+      $app.innerHTML = `<div class="vazio"><div class="vazio-ico">🔑</div><h1>Link expirado ou já usado</h1>
+        <p>Peça um novo link em “Esqueci a senha” e abra-o neste mesmo navegador.</p>
+        <a class="btn btn-primario" href="#/entrar/senha">Pedir novo link</a></div>`;
+      return;
+    }
+    $app.innerHTML = `
+      <section class="auth">
+        <div class="auth-topo"><span class="auth-ferris">🔑</span><h1>Crie uma senha nova</h1><p class="muted">Conta: ${h(Conta.usuario.email || "")}</p></div>
+        <form id="form-senha" class="auth-form">
+          <label>Nova senha<input name="senha" type="password" autocomplete="new-password" minlength="8" required></label>
+          <label>Repita a nova senha<input name="senha2" type="password" autocomplete="new-password" minlength="8" required></label>
+          <div class="auth-msg" id="auth-msg" role="alert" hidden></div>
+          <button class="btn btn-primario">Salvar nova senha</button>
+        </form>
+      </section>`;
+    document.getElementById("form-senha").addEventListener("submit", async ev => {
+      ev.preventDefault();
+      const f = Object.fromEntries(new FormData(ev.target));
+      const msg = document.getElementById("auth-msg");
+      const erro = t => { msg.hidden = false; msg.className = "auth-msg erro"; msg.textContent = t; };
+      if (f.senha.length < 8) return erro("A senha precisa ter pelo menos 8 caracteres.");
+      if (f.senha !== f.senha2) return erro("As duas senhas não são iguais.");
+      try {
+        await Conta.novaSenha(f.senha);
+        toast("🔑 Senha alterada!", "ok");
+        location.hash = "#/";
+      } catch (e) { erro(e.message); }
+    });
+  }
+
+  // ---------- Minha conta + histórico ----------
+  const ICONES_EVENTO = { licao_lida: "📖", quiz: "🧪", licao_concluida: "✅", passo: "🔨", projeto_concluido: "🏆", conquista: "🏅", revisao: "📓", relampago: "⚡" };
+
+  function descreverEvento(ev) {
+    const d = ev.detalhes || {};
+    const licao = () => { const a = acharLicao(ev.referencia); return a ? `“${a.licao.titulo}”` : ev.referencia; };
+    const projeto = () => { const a = acharProjeto(ev.referencia); return a ? `“${a.projeto.titulo}”` : ev.referencia; };
+    switch (ev.tipo) {
+      case "licao_lida": return `Leu a lição ${licao()}`;
+      case "quiz": return `Quiz da lição ${licao()}: ${d.certas}/${d.total} (${d.pct}%)`;
+      case "licao_concluida": return `Concluiu a lição ${licao()}`;
+      case "passo": return `Passo ${d.passo} de ${d.total} do projeto ${projeto()}`;
+      case "projeto_concluido": return `Concluiu o projeto ${projeto()}`;
+      case "conquista": { const c = CONQUISTAS.find(c => c.id === ev.referencia); return `Conquista desbloqueada: ${c ? c.ico + " " + c.nome : ev.referencia}`; }
+      case "revisao": return `Revisão do caderno de erros: ${d.certas}/${d.total}`;
+      case "relampago": return `Desafio relâmpago: ${d.certas}/${d.total}${d.recorde ? " · novo recorde!" : ""}`;
+      default: return ev.tipo;
+    }
+  }
+
+  function dataLonga(iso) {
+    const d = new Date(iso);
+    const hoje = hojeStr(), ontem = ontemStr(), dia = hojeStr(d);
+    if (dia === hoje) return "Hoje";
+    if (dia === ontem) return "Ontem";
+    return d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  }
+
+  async function telaConta() {
+    if (!logado()) { location.hash = "#/entrar"; return; }
+    const u = Conta.usuario;
+    const concluidas = Object.values(E.licoes).filter(l => l.concluida).length;
+    const projFeitos = Object.values(E.projetos).filter(p => p.concluido).length;
+    const desde = u.created_at ? new Date(u.created_at).toLocaleDateString("pt-BR", { month: "long", year: "numeric" }) : "";
+    $app.innerHTML = `
+      <nav class="migalha"><a href="#/">Início</a> › Minha conta</nav>
+      <section class="perfil">
+        <div class="perfil-avatar">${avatarHtml(true)}</div>
+        <div>
+          <h1>${h(Conta.nome)}</h1>
+          <div class="muted">${h(u.email || "")} · ${Conta.provedor === "github" ? "entrou com o GitHub" : "conta com e-mail"}${desde ? ` · aluno desde ${h(desde)}` : ""}</div>
+          <div class="sync-status" id="sync-status"></div>
+        </div>
+      </section>
+      <div class="stats">
+        <div class="stat"><strong>${E.xp}</strong><span>XP total</span></div>
+        <div class="stat"><strong>${concluidas}</strong><span>lições concluídas</span></div>
+        <div class="stat"><strong>${projFeitos}</strong><span>projetos feitos</span></div>
+        <div class="stat"><strong>${Object.keys(E.conquistas).length}</strong><span>conquistas</span></div>
+      </div>
+      <h2 class="secao-titulo">XP nos últimos 14 dias</h2>
+      <div class="grafico-xp" id="grafico-xp"><div class="carregando">Carregando…</div></div>
+      <h2 class="secao-titulo">Meu histórico</h2>
+      <div id="historico"><div class="carregando">Carregando histórico…</div></div>
+      <section class="painel conta-acoes">
+        <h2>Sessão</h2>
+        <div class="linha-botoes">
+          <button class="btn" id="btn-sync">☁️ Sincronizar agora</button>
+          <button class="btn" id="btn-sair">Sair da conta</button>
+        </div>
+        <details class="zona-perigo">
+          <summary>Excluir minha conta</summary>
+          <p>Apaga para sempre a conta, o progresso e todo o histórico. Para confirmar, digite <strong>EXCLUIR</strong>:</p>
+          <input id="inp-excluir" autocomplete="off">
+          <button class="btn btn-perigo" id="btn-excluir">Excluir definitivamente</button>
+        </details>
+      </section>`;
+
+    const statusSync = () => {
+      const el = document.getElementById("sync-status");
+      if (!el) return;
+      const pend = Conta.pendentes();
+      el.innerHTML = !navigator.onLine ? "📴 Sem internet: tudo fica salvo aqui e é enviado quando a conexão voltar."
+        : sync.erro ? `⚠️ Sincronização pendente: ${h(sync.erro)}`
+        : sync.ultima ? `☁️ Progresso salvo na nuvem às ${sync.ultima.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}${pend ? ` · ${pend} atividade(s) aguardando envio` : ""}`
+        : "☁️ Conectando…";
+    };
+    statusSync();
+
+    document.getElementById("btn-sync").addEventListener("click", async () => {
+      await sincronizar(); await Conta.sincronizarPendentes(); statusSync(); toast("☁️ Sincronizado", "info");
+    });
+    document.getElementById("btn-sair").addEventListener("click", async () => {
+      await sincronizar();
+      await Conta.sair();
+    });
+    document.getElementById("btn-excluir").addEventListener("click", async () => {
+      if (document.getElementById("inp-excluir").value.trim() !== "EXCLUIR") { toast("Digite EXCLUIR para confirmar.", "info"); return; }
+      try {
+        const chave = chaveDoEstado();
+        await Conta.excluirConta();
+        try { localStorage.removeItem(chave); } catch (e) { }
+        toast("Conta excluída.", "info");
+      } catch (e) { toast("⚠️ " + e.message, "info"); }
+    });
+
+    const { eventos, offline, erro } = await Conta.listarHistorico();
+    if (!document.getElementById("historico")) return;   // o aluno já mudou de tela
+    statusSync();
+
+    // gráfico: XP por dia nos últimos 14 dias
+    const dias = Array.from({ length: 14 }, (_, k) => { const d = new Date(); d.setDate(d.getDate() - (13 - k)); return hojeStr(d); });
+    const porDia = Object.fromEntries(dias.map(d => [d, 0]));
+    eventos.forEach(ev => { const d = hojeStr(new Date(ev.criado_em)); if (d in porDia) porDia[d] += ev.xp || 0; });
+    const maior = Math.max(1, ...Object.values(porDia));
+    document.getElementById("grafico-xp").innerHTML = dias.map(d => `
+      <div class="gx-col" title="${d.split("-").reverse().join("/")}: ${porDia[d]} XP">
+        <span class="gx-valor">${porDia[d] || ""}</span>
+        <div class="gx-barra" style="height:${Math.round(100 * porDia[d] / maior)}%"></div>
+        <span class="gx-dia">${+d.slice(8)}</span>
+      </div>`).join("");
+
+    const box = document.getElementById("historico");
+    if (!eventos.length) {
+      box.innerHTML = `<div class="vazio pequeno"><p>Nenhuma atividade ainda. Que tal <a href="#/">começar uma lição</a>?</p></div>`;
+      return;
+    }
+    const grupos = [];
+    eventos.forEach(ev => {
+      const dia = hojeStr(new Date(ev.criado_em));
+      let g = grupos[grupos.length - 1];
+      if (!g || g.dia !== dia) grupos.push(g = { dia, rotulo: dataLonga(ev.criado_em), itens: [], xp: 0 });
+      g.itens.push(ev); g.xp += ev.xp || 0;
+    });
+    box.innerHTML = (offline ? `<p class="aviso-bloqueio">📴 ${h(erro || "Sem conexão")}: mostrando só as atividades guardadas neste aparelho.</p>` : "") +
+      grupos.map(g => `
+        <div class="hist-dia">
+          <div class="hist-cab"><strong>${h(g.rotulo)}</strong><span>+${g.xp} XP</span></div>
+          <ul class="hist-lista">
+            ${g.itens.map(ev => `
+              <li class="${ev.pendente ? "pendente" : ""}">
+                <span class="hist-ico">${ICONES_EVENTO[ev.tipo] || "•"}</span>
+                <span class="hist-txt">${h(descreverEvento(ev))}${ev.pendente ? ' <small class="muted">(aguardando envio)</small>' : ""}</span>
+                <span class="hist-meta">${ev.xp ? `+${ev.xp} XP · ` : ""}${new Date(ev.criado_em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
+              </li>`).join("")}
+          </ul>
+        </div>`).join("");
   }
 
   function telaNaoEncontrada() {
@@ -1010,6 +1494,9 @@
         case "relampago": await telaRelampago(); break;
         case "conquistas": telaConquistas(); break;
         case "ajustes": telaAjustes(); break;
+        case "entrar": telaEntrar(param); break;
+        case "nova-senha": telaNovaSenha(); break;
+        case "conta": case "historico": await telaConta(); break;
         default: telaNaoEncontrada();
       }
     } catch (e) {
@@ -1039,7 +1526,81 @@
     }).catch(() => { /* sem service worker: o app funciona, só não fica offline */ });
   }
 
+  // ===================================================================
+  // 7. CONTA: login, saída e troca de aluno
+  // ===================================================================
+  let uidAtivo = null;
+
+  function irPara(hash) {
+    if (location.hash === hash) rotear(); else location.hash = hash;
+  }
+
+  // Chamada quando a sessão aparece (login novo OU sessão restaurada ao abrir o app).
+  async function aplicarSessao() {
+    const uid = Conta.usuario ? Conta.usuario.id : null;
+    if (!uid || uid === uidAtivo) return;
+    uidAtivo = uid;
+    E = carregar();                                   // cópia local deste aluno (pode estar vazia)
+    const loginNovo = localStorage.getItem(CHAVE_ULTIMO) !== uid;
+    try { localStorage.setItem(CHAVE_ULTIMO, uid); } catch (e) { }
+    if (loginNovo) {
+      // Progresso feito ANTES de existir o login (versões antigas do app): vai para a conta.
+      const antigo = ler(CHAVE);
+      if (antigo && (antigo.xp > 0 || Object.keys(antigo.licoes || {}).length)) {
+        E = mesclar(E, antigo);
+        try {
+          localStorage.setItem(CHAVE + ":copia-antes-do-login", JSON.stringify(antigo));
+          localStorage.removeItem(CHAVE);
+        } catch (e) { }
+        toast("📦 O progresso que estava neste aparelho foi levado para a sua conta.", "ok");
+      }
+      toast(`👋 Olá, ${Conta.nome}!`, "ok");
+    }
+    gravarLocal();
+    aplicarTema(); atualizarTopo();
+    let volta = null;
+    try { volta = sessionStorage.getItem("trilha-volta"); sessionStorage.removeItem("trilha-volta"); } catch (e) { }
+    if (volta && volta !== "#/entrar") irPara(volta);
+    else if (/^#\/entrar/.test(location.hash)) irPara("#/");
+    else rotear();
+    await sincronizar();                              // junta com o servidor e redesenha se mudou algo
+  }
+
+  function aoSair() {
+    uidAtivo = null;
+    try { localStorage.removeItem(CHAVE_ULTIMO); } catch (e) { }
+    clearTimeout(timerSync);
+    sync.ultima = null; sync.erro = "";
+    E = carregar();                                   // volta para o estado de visitante
+    aplicarTema(); atualizarTopo();
+    toast("Você saiu da conta. O conteúdo continua aberto para leitura.", "info");
+    irPara("#/");
+  }
+
+  Conta.aoMudar(ev => {
+    if (ev.tipo === "sessao") aplicarSessao();
+    else if (ev.tipo === "saiu") aoSair();
+    else if (ev.tipo === "recuperacao") irPara("#/nova-senha");
+    else if (ev.tipo === "erro") toast("⚠️ " + ev.mensagem, "info");
+    else if (ev.tipo === "online") agendarSync(200);
+  });
+
+  // Voltar ao app (outra aba, celular desbloqueado): busca novidades de outros aparelhos.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && logado()) agendarSync(300);
+  });
+
+  // Lembra de onde o visitante veio, para voltar lá depois do login.
+  document.addEventListener("click", ev => {
+    const a = ev.target.closest && ev.target.closest("[data-volta]");
+    if (a) try { sessionStorage.setItem("trilha-volta", a.dataset.volta || location.hash || "#/"); } catch (e) { }
+  });
+
   aplicarTema();
-  atualizarTopo();
-  rotear();
+  // Espera o Supabase restaurar a sessão (no máximo 5 s, para não travar offline).
+  Promise.race([Conta.iniciar().catch(() => null), new Promise(ok => setTimeout(ok, 5000))])
+    .then(() => {
+      if (Conta.usuario) aplicarSessao();
+      else { atualizarTopo(); rotear(); }
+    });
 })();

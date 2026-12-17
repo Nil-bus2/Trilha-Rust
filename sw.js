@@ -5,6 +5,8 @@
 //  - Na instalação, guarda o "esqueleto" do app (HTML, CSS, JS, ícones).
 //  - Lições (.md) são guardadas na primeira vez que forem abertas
 //    (ou todas de uma vez pelo botão "Baixar todas" em Ajustes).
+//  - Pedidos para outros domínios (o Supabase: login e banco) NUNCA passam
+//    pelo cache: vão direto para a rede, sempre com dados atualizados.
 //  - Para cada pedido, responde primeiro com a cópia guardada (rápido e
 //    offline) e, em paralelo, busca a versão nova na internet para a
 //    próxima visita ("stale-while-revalidate").
@@ -12,13 +14,16 @@
 // IMPORTANTE: ao publicar uma atualização, aumente o número da VERSAO
 // para que os aparelhos dos alunos baixem os arquivos novos.
 // =====================================================================
-const VERSAO = "trilha-rust-v4";
+const VERSAO = "trilha-rust-v5";
 
 const ESQUELETO = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./css/style.css",
+  "./js/config.js",
+  "./js/vendor/supabase.js",
+  "./js/conta.js",
   "./js/curso.js",
   "./js/markdown.js",
   "./js/app.js",
